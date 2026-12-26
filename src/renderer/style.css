@@ -31,6 +31,21 @@ header{grid-column:1/3;display:flex;align-items:center;gap:18px;padding:0 16px;b
 .hstat strong{color:var(--text);font-size:14px;margin-left:4px}
 .ellipsis{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .spacer{flex:1}
+.streaminfo{display:flex;align-items:center;gap:8px;min-width:0;flex:0 1 auto;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:4px 10px;max-width:420px}
+.streaminfo:hover{border-color:var(--accent)}
+.streaminfo .sg{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.streaminfo .st{color:var(--mute);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 auto}
+.streaminfo .pen{color:var(--mute);font-size:12px;flex:none}
+.streaminfo.unset{border-style:dashed}
+.streaminfo.unset .sg{color:var(--accent);font-weight:600}
+.btn.newsess{flex:none;background:var(--accent);border-color:var(--accent);color:#1a1300;font-weight:700}
+.btn.newsess:hover{filter:brightness(1.08)}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:20px 22px;width:min(520px,92vw);box-shadow:0 20px 60px #000a}
+dialog::backdrop{background:#0009}
+dialog h3{margin:0 0 14px;font-size:17px}
+dialog .field>label:first-child{width:110px}
+.dlgnote{margin:12px 0 0;line-height:1.6}
+.dlgbtns{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 .switch{display:flex;align-items:center;gap:8px;font-size:13px;user-select:none;cursor:pointer;flex:none}
 .switch .track{width:38px;height:22px;border-radius:99px;background:#39404d;position:relative;transition:.2s}
 .switch .track::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.2s}
@@ -76,6 +91,7 @@ main{overflow:auto;min-width:0;min-height:0}
 .small{font-size:12px}
 .err{color:#ff8a96}
 .w90{width:90px}
+.w200{width:200px}
 .grow{flex:1}
 
 /* queue */
@@ -128,7 +144,7 @@ h3.sec{font-size:13px;color:var(--mute);margin:18px 0 8px;font-weight:600}
 .mhead{display:flex;align-items:center;gap:10px;margin-bottom:14px}
 .mhead .no{font-size:13px;color:var(--mute)}
 .mhead .mode{margin-left:auto}
-.vs{display:grid;grid-template-columns:1fr 60px 1fr}
+.vs{display:grid;grid-template-columns:1fr minmax(60px,auto) 1fr}
 .side{border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:4px;min-width:0}
 .side.p1{background:linear-gradient(135deg,#17305a,#132038);border:1px solid #2a4f8f}
 .side.p2{background:linear-gradient(225deg,#5a1720,#381318);border:1px solid #8f2a38;text-align:right}
@@ -138,6 +154,23 @@ h3.sec{font-size:13px;color:var(--mute);margin:18px 0 8px;font-weight:600}
 .side.p2 .memact{align-self:flex-end}
 .side .memact .btn{font-size:11px;padding:1px 8px;background:#0003;border-color:#ffffff26}
 .side.duo .nm{font-size:19px}
+/* 3対3 以上：1人 1〜2 行に詰める */
+.side.trio .nm{font-size:16px}
+.side.trio .ign{font-size:13px}
+.side.trio .mem+.mem,.side.many .mem+.mem{margin-top:6px;padding-top:6px}
+.side.many{padding:8px 10px;gap:0;max-height:52vh;overflow:auto}
+.side.many .mem{display:grid;grid-template-columns:minmax(0,1fr) auto auto;column-gap:6px;align-items:center}
+.side.many .mem+.mem{margin-top:2px;padding-top:2px}
+.side.many .nm{font-size:13px;grid-column:1;grid-row:1}
+.side.many .ign{font-size:10px;grid-column:2;grid-row:1;opacity:.8;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side.many .rec{display:none}
+.side.many .memact{grid-column:3;grid-row:1;margin:0}
+.side.many .memact .btn{padding:0 6px}
+.side.many .leaving{grid-column:1/-1;font-size:11px}
+.side.p2.many .mem{grid-template-columns:auto auto minmax(0,1fr)}
+.side.p2.many .nm{grid-column:3}
+.side.p2.many .ign{grid-column:2}
+.side.p2.many .memact{grid-column:1}
 .side .nm{font-size:24px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .side .ign{font:600 15px ui-monospace,Consolas,monospace;color:#fff;user-select:all}
 .side .rec{font-size:12px;color:#c4cad6}
@@ -269,3 +302,80 @@ td.id input{width:160px;padding:2px 6px}
 
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#000e;border:1px solid var(--line);padding:8px 16px;border-radius:8px;font-size:13px;opacity:0;transition:.25s;pointer-events:none;z-index:10}
 .toast.show{opacity:1}
+
+/* 先取制（10先など） */
+.vsmark.score{display:flex;flex-wrap:wrap;align-content:center;justify-content:center;column-gap:6px;padding:0 10px;font-style:normal;font-size:30px;line-height:1.1;color:var(--text)}
+.vsmark.score span{color:var(--mute)}
+.vsmark.score small{flex-basis:100%;text-align:center;font-size:11px;color:var(--accent);margin-top:4px;font-weight:700}
+.gamesrow{margin-top:10px;min-height:22px}
+ol.games{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px}
+ol.games li{width:22px;height:22px;border-radius:5px;display:grid;place-items:center;font:700 11px/1 ui-monospace,Consolas,monospace;color:#fff}
+ol.games li.p1{background:var(--p1)}
+ol.games li.p2{background:var(--p2)}
+.lastres{margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+.lrhead{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.lrline{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.lrline b{font-size:18px}
+
+/* ゲーム切り替えバー */
+.gamebar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:13px}
+.gamebar .gnow{color:var(--mute);font-size:12px}
+.gamebar.empty .gnow{flex:1;min-width:0}
+.gamebar .gchips{display:flex;flex-wrap:wrap;gap:5px;flex:1 1 280px;min-width:0}
+.gamebar.empty .gchips{display:none}
+.gchip{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:999px;padding:3px 11px;font-size:13px;cursor:pointer}
+.gchip:hover{border-color:var(--accent)}
+.gchip.on{background:var(--accent);border-color:var(--accent);color:#1b1300;font-weight:700}
+.gamebar .gleft{color:var(--accent);white-space:nowrap}
+.gamebar .gbtns{display:flex;gap:6px;margin-left:auto}
+.field.top{align-items:flex-start}
+
+/* ルーレット演出 */
+.roulette{position:fixed;inset:0;background:#000b;display:grid;place-items:center;z-index:50;cursor:pointer}
+.roulette[hidden]{display:none}
+.roulette .rbox{background:var(--panel);border:2px solid var(--accent);border-radius:18px;padding:26px 50px;text-align:center;min-width:420px;box-shadow:0 0 60px #f5b62a55}
+.roulette .rtitle{color:var(--mute);font-size:15px;margin-bottom:10px}
+.roulette .rname{font-size:40px;font-weight:800;min-height:52px}
+.roulette .rsub{color:var(--accent);font-weight:700;min-height:22px;margin-top:8px}
+.roulette.done .rname{color:var(--accent);animation:rpop .5s ease-out}
+@keyframes rpop{0%{transform:scale(1.6)}100%{transform:scale(1)}}
+
+/* 特別ルール */
+.bonusrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
+.bonusrow.hint{padding:6px 10px;border:1px dashed #ff9f1a;border-radius:8px;color:#ffb347;font-weight:700}
+.bonusrow.on{flex-direction:column;align-items:stretch;gap:6px}
+.bonusrow.on .btn{align-self:center}
+.bonusflash{text-align:center;font-size:21px;font-weight:900;line-height:1.3;padding:8px 10px;border-radius:10px;
+  background:linear-gradient(90deg,#ff0040,#ffb000,#fff200,#00ff9c,#00c8ff,#ff00d4,#ff0040);background-size:300% 100%;
+  -webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-stroke:0.6px #fff6;
+  animation:gira 1.2s linear infinite, giraPulse .6s ease-in-out infinite alternate;filter:drop-shadow(0 0 6px #ffcc0099)}
+@keyframes gira{0%{background-position:0% 50%}100%{background-position:300% 50%}}
+@keyframes giraPulse{0%{transform:scale(1)}100%{transform:scale(1.04)}}
+ol.games li.bonus{background:linear-gradient(135deg,#ffd400,#ff3d6e);color:#000;width:auto;padding:0 6px}
+
+/* 先取制の決着テロップ */
+.wintelop{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#0008;z-index:49;cursor:pointer}
+.wintelop[hidden]{display:none}
+.wintelop .wl{font-size:64px;font-weight:900;color:#fff;-webkit-text-stroke:2px var(--accent);text-shadow:0 0 14px var(--accent),0 0 30px var(--accent);animation:winIn .8s cubic-bezier(.2,1.5,.4,1);white-space:nowrap}
+.wintelop .wl.p1{-webkit-text-stroke-color:var(--p1);text-shadow:0 0 14px var(--p1),0 0 30px var(--p1)}
+.wintelop .wl.p2{-webkit-text-stroke-color:var(--p2);text-shadow:0 0 14px var(--p2),0 0 30px var(--p2)}
+.wintelop .ws{justify-self:center;margin-top:12px;font-size:22px;font-weight:800;background:var(--panel);padding:6px 24px;border-radius:10px;color:var(--accent)}
+@keyframes winIn{0%{transform:scale(3);opacity:0;filter:blur(6px)}60%{transform:scale(.92);opacity:1;filter:none}100%{transform:scale(1)}}
+#lyParts .lw{width:120px!important}
+
+/* 起動時のセットアップ */
+dialog.wiz{width:min(640px,94vw)}
+.wstep h3{font-size:19px}
+.wchoices{display:grid;gap:10px;margin:14px 0}
+.wchoice{display:block;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;color:var(--text);cursor:pointer}
+.wchoice:hover,.wchoice:focus-visible{border-color:var(--accent);outline:none}
+.wchoice.primary{border-color:var(--accent);background:linear-gradient(0deg,#f5b62a14,#f5b62a14),var(--panel2)}
+.wchoice b{display:block;font-size:16px;margin-bottom:4px}
+.wchoice span{color:var(--mute);font-size:13px}
+.wfoot{display:block;margin-top:4px}
+.wplayers{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;margin:6px 0 12px}
+.wp{display:grid;gap:6px;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--panel2)}
+.wp.p1{border-left:4px solid var(--p1)}
+.wp.p2{border-left:4px solid var(--p2)}
+.wplabel{font-size:12px;color:var(--mute)}
+.wvs{font-weight:800;color:var(--accent);font-style:italic}

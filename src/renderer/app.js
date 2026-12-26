@@ -9,7 +9,7 @@ const CHOICES = {
   format: {
     el: '#formats',
     items: {
-      versus: { name: '対戦', desc: '1対1・2対2 で視聴者と（または視聴者同士で）対戦。', flow: 'A vs B' },
+      versus: { name: '対戦', desc: '1対1〜4対4、10対10・12対12 で視聴者と（または視聴者同士で）対戦。', flow: 'A vs B' },
       coop: { name: '協力プレイ', desc: 'あなたのパーティーに視聴者が入って一緒にボス・ミッションに挑む。', flow: 'あなた＋A＋B → ボス撃破 → あなた＋C＋D' },
     },
   },
@@ -43,6 +43,10 @@ const CHOICES = {
     items: {
       1: { name: '1対1', desc: '1人ずつ対戦。', flow: 'A vs B' },
       2: { name: '2対2', desc: '列の順に2人ずつチームを組む（1・2番 vs 3・4番）。', flow: 'A・B vs C・D' },
+      3: { name: '3対3', desc: '列の順に3人ずつチームを組む（1〜3番 vs 4〜6番）。', flow: 'A・B・C vs D・E・F' },
+      4: { name: '4対4', desc: '列の順に4人ずつチームを組む（1〜4番 vs 5〜8番）。', flow: 'A〜D vs E〜H' },
+      10: { name: '10対10', desc: 'ボーダーブレイクモード。列の順に10人ずつ（1〜10番 vs 11〜20番）。', flow: '10人 vs 10人' },
+      12: { name: '12対12', desc: 'ボーダーブレイクモード。列の順に12人ずつ（1〜12番 vs 13〜24番）。', flow: '12人 vs 12人' },
     },
   },
   mode: {
@@ -76,7 +80,8 @@ const TPL_LABELS = {
   party: '協力パーティー（告知）', join: '参加受付', needId: 'IDなしで参加', already: '参加済み', closed: '受付終了中',
   full: '満員', badId: 'ID 形式エラー', dupId: 'ID 重複', position: '順番確認', notJoined: '未参加',
   leave: '辞退', leaveAfter: '対戦中の辞退', idChanged: 'ID 変更',
-  endNotice: '終了予告のお知らせ', endDone: '全試合終了のお知らせ',
+  endNotice: '終了予告のお知らせ', endDone: '全試合終了のお知らせ', seriesEnd: '先取制の対戦結果',
+  gameSwitch: 'ゲーム切り替え', gameRoulette: 'ゲームルーレット', bonus: '特別ルール発動',
 };
 const LOG_STATUS = { sent: '送信', failed: '失敗', skipped: '未送信', replaced: '置換' };
 
@@ -130,6 +135,7 @@ function fillIfIdle(el, v) { if (document.activeElement !== el && el.value !== S
 function render() {
   if (!S) return;
   renderHeader();
+  renderGamebar();
   if (!dragKey) renderQueue();
   renderMatch();
   renderNext();
@@ -164,7 +170,7 @@ function renderHeader() {
   pill.className = 'yt-pill' + (chatOn || ocOn ? ' on' : y.authorized ? ' warn' : '');
   pill.querySelector('span').textContent = chatOn ? (ocOn ? 'チャット取得中（YouTube＋わんコメ）' : 'チャット取得中') : ocOn ? 'わんコメ連携中'
     : y.chat.state === 'connecting' ? 'チャット接続中…' : y.authorized ? 'チャット未接続' : 'チャット未接続';
-  $('#streamTitle').textContent = y.chat.title || '';
+  renderStreamInfo();
   const players = Object.values(S.data.players).filter((p) => p.key !== 'host' && p.state !== 'removed');
   $('#hCount').textContent = players.length;
   $('#hQueue').textContent = S.data.queue.length;
@@ -176,6 +182,86 @@ function renderHeader() {
   $('#cmdHint').innerHTML = `参加：<code>${esc(c.join[0])} ゲーム内ID</code><br>辞退：<code>${esc(c.leave[0])}</code>　順番：<code>${esc(c.position[0])}</code>　ID修正：<code>${esc(c.changeId[0])} 新ID</code>`
     + (S.settings.accepting ? '' : '<br><span class="err">現在は受付を締め切っています</span>');
 }
+
+// ヘッダーの配信情報（ゲーム名・タイトル）
+function renderStreamInfo() {
+  const d = S.data;
+  const title = d.title || S.youtube.chat.title || '';
+  $('#siGame').textContent = d.game ? `🎮 ${d.game}` : '🎮 ゲーム名を設定';
+  $('#streamInfoBtn').classList.toggle('unset', !d.game);
+  $('#siTitle').textContent = title;
+  $('#siTitle').hidden = !title;
+  $('#setGame').textContent = d.game || '（未設定）';
+  $('#setTitle').textContent = d.title || '（未設定）';
+}
+
+// 進行画面のゲーム切り替えバー（候補・残り試合数・ルーレット）
+let lastRouletteId;
+function renderGamebar() {
+  const g = S.settings.games;
+  const cur = S.data.game;
+  const unit = isCoop() ? 'プレイ' : '試合';
+  const has = g.list.length > 0;
+  $('#gamebar').classList.toggle('empty', !has);
+  $('#gbNow').innerHTML = has ? 'ゲーム' : `🎮 ${cur ? `<b>${esc(cur)}</b>　` : ''}<span class="mute">使うゲームの候補を登録すると、数試合ごとの切り替えやルーレットができます</span>`;
+  $('#gbChips').innerHTML = g.list.map((x) => `<button class="gchip${x === cur ? ' on' : ''}" data-act="pickGame" data-args="${esc(JSON.stringify([x]))}" title="このゲームに切り替える">${esc(x)}</button>`).join('');
+  const left = S.gameLeft;
+  $('#gbLeft').textContent = left == null ? (has ? '手動切り替え' : '')
+    : `あと ${left} ${unit}で${g.order === 'random' ? 'ルーレット' : '次のゲーム'}`;
+  $('#gbNext').hidden = g.list.length < 2;
+  $('#gbSpin').hidden = g.list.length < 2;
+  $('#gbEdit').textContent = has ? '候補を編集' : '＋ 候補を登録';
+  $('#setGames').textContent = has ? `${g.list.join('、')}（${g.every ? `${g.every}${unit}ごと・${g.order === 'random' ? 'ルーレット' : '順番'}` : '手動'}）` : '（未登録）';
+  const rl = S.data.roulette;
+  if (lastRouletteId === undefined) lastRouletteId = rl ? rl.id : null;
+  else if (rl && rl.id !== lastRouletteId) { lastRouletteId = rl.id; playRoulette(rl); }
+  const w = S.data.lastWin;
+  if (lastWinId === undefined) lastWinId = w ? w.id : null;
+  else if (w && w.id !== lastWinId) { lastWinId = w.id; showWinTelop(w); }
+}
+
+// 先取制の決着テロップ「勝者〇〇！！」（配信画面と同じものを進行画面にも数秒出す）
+let lastWinId;
+let winTimer;
+function showWinTelop(w) {
+  const box = $('#winTelop');
+  clearTimeout(winTimer);
+  $('#wlName').className = 'wl ' + (w.side === 0 ? 'p1' : 'p2');
+  $('#wlName').textContent = `勝者 ${w.name}！！`;
+  $('#wlSub').textContent = `${w.score[0]} - ${w.score[1]}（${w.firstTo}先）${w.bonus ? ' 特別ルールで大逆転！' : ''}`;
+  box.hidden = true; void box.offsetWidth; box.hidden = false;
+  winTimer = setTimeout(() => { box.hidden = true; }, 4000);
+}
+$('#winTelop').addEventListener('click', () => { clearTimeout(winTimer); $('#winTelop').hidden = true; });
+
+// ルーレット演出：候補を高速で回して、だんだん遅くして決まったゲームで止める
+let rouletteTimer;
+function playRoulette(rl) {
+  const box = $('#roulette');
+  const list = rl.list.length ? rl.list : [rl.pick];
+  clearTimeout(rouletteTimer);
+  box.hidden = false;
+  box.classList.remove('done');
+  $('#rSub').textContent = '';
+  const steps = 22;
+  let i = Math.floor(Math.random() * list.length);
+  let n = 0;
+  const tick = () => {
+    n++;
+    if (n >= steps) {
+      $('#rName').textContent = rl.pick;
+      $('#rSub').textContent = '次のゲームに決定！';
+      box.classList.add('done');
+      rouletteTimer = setTimeout(() => { box.hidden = true; }, 2600);
+      return;
+    }
+    i = (i + 1) % list.length;
+    $('#rName').textContent = list[i];
+    rouletteTimer = setTimeout(tick, 45 + n * n * 0.55);
+  };
+  tick();
+}
+$('#roulette').addEventListener('click', () => { clearTimeout(rouletteTimer); $('#roulette').hidden = true; });
 
 function renderQueue() {
   const q = S.data.queue;
@@ -191,15 +277,17 @@ function renderQueue() {
 function sideHtml(team, cls) {
   const d = S.data;
   const st = S.settings.mode === 'winner' && d.champ === teamId(team) && d.streak > 0 ? `<span class="streak">${d.streak}連勝中</span>` : '';
+  const many = team.length >= 5;
   const mems = team.map((k) => {
     const p = P(k);
     return `<div class="mem"><div class="nm">${esc(p.name)}</div>
       ${p.gameId ? `<div class="ign" title="ゲーム内ID（ダブルクリックで選択）">${esc(p.gameId)}</div>` : ''}
       <div class="rec">この配信 ${p.w}勝 ${p.l}敗</div>
       ${p.leaveAfter ? '<div class="leaving">この試合の後に抜けます</div>' : ''}
-      ${k === 'host' ? '' : `<div class="memact"><button class="btn" data-act="absent" data-args="${esc(JSON.stringify([k]))}" title="保留にして列の先頭の人と交代">不在 → 交代</button></div>`}</div>`;
+      ${k === 'host' ? '' : `<div class="memact"><button class="btn" data-act="absent" data-args="${esc(JSON.stringify([k]))}" title="保留にして列の先頭の人と交代">${many ? '交代' : '不在 → 交代'}</button></div>`}</div>`;
   }).join('');
-  return `<div class="side ${cls}${team.length > 1 ? ' duo' : ''}">${st}${mems}</div>`;
+  const size = many ? ' many' : team.length >= 3 ? ' trio' : team.length > 1 ? ' duo' : '';
+  return `<div class="side ${cls}${size}">${st}${mems}</div>`;
 }
 
 function finishedHtml() {
@@ -207,6 +295,40 @@ function finishedHtml() {
   return `<div class="emptymatch"><b style="font-size:18px;color:var(--text)">予定の${unit}はすべて終了しました 🎉</b><br>お疲れさまでした！
     <br><button class="btn" data-act="clearEndPlan">終了予告を取り消して続ける</button>
     ${S.canUndo ? '<button class="btn" data-act="undo">↶ 直前の結果を取り消し</button>' : ''}</div>`;
+}
+
+const ruleName = (n) => (n > 1 ? `${n}先` : '1本勝負');
+// 特別ルールの 1 本は pts[i] 点
+function scoreOf(games, pts) {
+  const sc = [0, 0];
+  (games || []).forEach((x, i) => { sc[x] += (pts && pts[i]) || 1; });
+  return sc;
+}
+// 30000000 → 3000万
+function fmtPts(n) {
+  n = Math.round(Number(n) || 0);
+  if (n < 10000) return String(n);
+  return `${Math.floor(n / 10000)}万${n % 10000 || ''}`;
+}
+// 各試合の結果（1本目・2本目…）を勝った側の色で並べる。特別ルールの 1 本は ★
+function gamesHtml(games, names, pts) {
+  if (!games || !games.length) return '';
+  return `<ol class="games">${games.map((w, i) => {
+    const b = pts && pts[i] > 1;
+    return `<li class="${w === 0 ? 'p1' : 'p2'}${b ? ' bonus' : ''}" title="${i + 1}本目：${esc(names[w])} の勝ち${b ? `（特別ルール ${fmtPts(pts[i])}ポイント）` : ''}">${b ? '★' : i + 1}</li>`;
+  }).join('')}</ol>`;
+}
+// 直前の対戦の結果（次の対戦が始まっても残しておく）
+function lastResultHtml() {
+  const h = S.data.history.find((x) => x.type !== 'coop');
+  if (!h) return '';
+  const names = h.names.map((t) => t.join('・'));
+  const sc = (h.score || (h.winSide === 0 ? [1, 0] : [0, 1])).map(fmtPts);
+  const ft = (h.firstTo || 1) > 1;
+  return `<div class="lastres"><div class="lrhead"><span class="tag">直前の結果</span><span class="small mute">第${h.no}試合${ft ? `・${h.firstTo}先` : ''}・${hhmm(h.endedAt)}</span></div>
+    <div class="lrline"><span class="${h.winSide === 0 ? 'wcol' : ''}">${esc(names[0])}</span><b>${sc[0]} - ${sc[1]}</b><span class="${h.winSide === 1 ? 'wcol' : ''}">${esc(names[1])}</span>
+    <span class="small mute">→ ${esc(names[h.winSide])} の勝ち</span></div>
+    ${ft ? gamesHtml(h.games, names, h.pts) : ''}</div>`;
 }
 
 function slotsNeeded() { return S.settings.teamSize * 2 - (S.settings.hostPlay === 'always' ? 1 : 0); }
@@ -268,7 +390,7 @@ function renderMatch() {
   const hp = S.settings.hostPlay;
   $('#hostJoinBtn').hidden = !((hp === 'queue' || hp === 'champion') && !isPlaying('host') && !S.data.queue.includes('host'));
   if (!c && S.end && S.end.finished) {
-    $('#match').innerHTML = finishedHtml();
+    $('#match').innerHTML = finishedHtml() + lastResultHtml();
     return;
   }
   if (!c) {
@@ -276,19 +398,38 @@ function renderMatch() {
     const can = S.data.queue.length >= needed;
     $('#match').innerHTML = `<div class="emptymatch">${can ? '対戦を組めます。' : `対戦できる参加者が足りません（あと ${needed - S.data.queue.length} 人）。<br>チャットの参加表明を待っています…`}
       ${can ? '<br><button class="btn primary" data-act="startNext">次の対戦を組む</button>' : ''}
-      ${S.canUndo ? '<br><button class="btn" data-act="undo">↶ 直前の操作を取り消し</button>' : ''}</div>`;
+      ${S.canUndo ? '<br><button class="btn" data-act="undo">↶ 直前の操作を取り消し</button>' : ''}</div>${lastResultHtml()}`;
     return;
   }
   const [a, b] = c.teams;
   const n = a.length;
-  $('#match').innerHTML = `<div class="mhead"><span class="tag bot">NOW</span><span class="no">第 ${c.no} 試合</span><span class="tag mode">${n}対${n}・${MODES[S.settings.mode].name}</span></div>
-    <div class="vs">${sideHtml(a, 'p1')}<div class="vsmark">VS</div>${sideHtml(b, 'p2')}</div>
-    <div class="winbtns"><button class="win p1" data-act="result" data-args="[1]">◀ ${esc(teamName(a))} の勝ち<kbd>1</kbd></button><div></div>
-    <button class="win p2" data-act="result" data-args="[2]">${esc(teamName(b))} の勝ち ▶<kbd>2</kbd></button></div>
+  const ft = S.settings.firstTo > 1;
+  const sc = scoreOf(c.games, c.pts).map(fmtPts);
+  const mid = ft ? `<div class="vsmark score">${sc[0]}<span>-</span>${sc[1]}<small>${S.settings.firstTo}先</small></div>` : '<div class="vsmark">VS</div>';
+  const bn = S.settings.bonus;
+  let bonusRow = '';
+  if (ft && bn.enabled) {
+    if (c.bonus) {
+      bonusRow = `<div class="bonusrow on"><div class="bonusflash">${esc(bn.text.split("{points}").join(fmtPts(c.bonus)))}</div>
+        <button class="btn sm" data-act="clearBonus">特別ルールをやめる</button></div>`;
+    } else if (S.bonusHint) {
+      bonusRow = `<div class="bonusrow hint"><span>🔥 マッチポイント！（${S.bonusHint.gap}点差）</span>
+        <button class="btn sm primary" data-act="setBonus">🎁 特別ルールを発動（${esc(fmtPts(bn.points))}ポイント）</button></div>`;
+    } else {
+      bonusRow = `<div class="bonusrow"><button class="btn sm" data-act="setBonus" title="次の 1 本だけ ${esc(fmtPts(bn.points))} ポイントにします">🎁 特別ルール</button>
+        <span class="small mute">${bn.auto ? `点差 ${bn.gap} 以上のマッチポイントで自動発動` : 'ボタンで発動'}</span></div>`;
+    }
+  }
+  $('#match').innerHTML = `<div class="mhead"><span class="tag bot">NOW</span><span class="no">第 ${c.no} 試合${ft ? `・${(c.games || []).length + 1}本目` : ''}</span><span class="tag mode">${n}対${n}・${MODES[S.settings.mode].name}${ft ? `・${S.settings.firstTo}先` : ''}</span></div>
+    <div class="vs">${sideHtml(a, 'p1')}${mid}${sideHtml(b, 'p2')}</div>
+    ${bonusRow}
+    ${ft ? `<div class="gamesrow">${gamesHtml(c.games, [teamName(a), teamName(b)], c.pts) || '<span class="small mute">1本ごとに勝った側のボタンを押してください。どちらかが ' + S.settings.firstTo + ' 本取ると対戦終了です</span>'}</div>` : ''}
+    <div class="winbtns"><button class="win p1" data-act="result" data-args="[1]">◀ ${n > 2 ? '左チーム' : esc(teamName(a))} の勝ち<kbd>1</kbd></button><div></div>
+    <button class="win p2" data-act="result" data-args="[2]">${n > 2 ? '右チーム' : esc(teamName(b))} の勝ち ▶<kbd>2</kbd></button></div>
     <div class="subacts">
       <button class="btn" data-act="undo" ${S.canUndo ? '' : 'disabled'}>↶ 直前の結果を取り消し</button>
       <button class="btn" data-act="cancelMatch">対戦を取りやめ（全員を列の先頭へ）</button>
-    </div>`;
+    </div>${lastResultHtml()}`;
 }
 
 function renderEndControls() {
@@ -438,7 +579,7 @@ function renderPlayers() {
 
 function renderHistory() {
   const d = S.data;
-  $('#sessionInfo').textContent = `この配信回：${new Date(d.startedAt).toLocaleString('ja-JP')} 開始・全 ${d.history.length} 件`;
+  $('#sessionInfo').textContent = `この配信：${d.game ? `${d.game}・` : ''}${d.title ? `${d.title}・` : ''}${new Date(d.startedAt).toLocaleString('ja-JP')} 開始・全 ${d.history.length} 件`;
   const withIds = (names, ids) => names.map((nm, j) => `${esc(nm)}${ids[j] ? ` <span class="mute small">${esc(ids[j])}</span>` : ''}`).join('・');
   const method = (h) => `<span class="tag">${h.method === 'manual' ? '手動' : esc(h.method)}</span>`;
   const row = (h) => {
@@ -449,8 +590,9 @@ function renderHistory() {
         <td class="${h.result === 'clear' ? 'wcol' : 'err'}">${esc(h.result === 'clear' ? lb.clear : lb.wipe)}</td><td class="mute">協力・${h.names.length}人</td><td class="mute">${hhmm(h.endedAt)}</td><td>${method(h)}</td></tr>`;
     }
     const n = h.names[0].length;
-    return `<tr><td>${h.no}</td><td>${withIds(h.names[0], h.ids[0])} <span class="mute">vs</span> ${withIds(h.names[1], h.ids[1])}</td>
-      <td class="wcol">${esc(h.names[h.winSide].join('・'))}</td><td class="mute">${n}対${n}・${MODES[h.mode] ? MODES[h.mode].name : esc(h.mode)}</td><td class="mute">${hhmm(h.endedAt)}</td><td>${method(h)}</td></tr>`;
+    const ft = (h.firstTo || 1) > 1;
+    return `<tr><td>${h.no}</td><td>${withIds(h.names[0], h.ids[0])} <span class="mute">vs</span> ${withIds(h.names[1], h.ids[1])}${h.game ? ` <span class="tag">${esc(h.game)}</span>` : ''}${ft ? gamesHtml(h.games, h.names.map((t) => t.join('・')), h.pts) : ''}</td>
+      <td class="wcol">${esc(h.names[h.winSide].join('・'))}${ft ? `<div class="small">${fmtPts(h.score[0])} - ${fmtPts(h.score[1])}（${h.firstTo}先）</div>` : ''}</td><td class="mute">${n}対${n}・${MODES[h.mode] ? MODES[h.mode].name : esc(h.mode)}${ft ? `・${h.firstTo}先` : ''}</td><td class="mute">${hhmm(h.endedAt)}</td><td>${method(h)}</td></tr>`;
   };
   $('#htable').innerHTML = `<thead><tr><th>#</th><th>対戦・パーティー</th><th>結果</th><th>形式</th><th>終了</th><th>判定</th></tr></thead><tbody>`
     + (d.history.map(row).join('') || '<tr><td colspan="6" class="mute">まだ記録はありません</td></tr>') + '</tbody>';
@@ -476,6 +618,8 @@ function renderSettings() {
     else fillIfIdle(el, Array.isArray(v) ? v.join(', ') : String(v));
   });
   fillIfIdle($('#ytMinPoll'), String(S.youtube.minPollSec));
+  $('#qBonus').hidden = S.settings.firstTo < 2;
+  $('#bonusPtsView').textContent = `＝ ${fmtPts(S.settings.bonus.points)}ポイント`;
 }
 
 function renderYt() {
@@ -515,7 +659,18 @@ function renderLayoutPanel() {
   $('#lyScaleVal').textContent = `${Math.round(l.scale * 100)}%`;
   fillIfIdle($('#lyX'), String(l.x));
   fillIfIdle($('#lyY'), String(l.y));
+  $('#lyParts').hidden = lyKey !== 'match';
+  const parts = S.settings.overlay.parts || {};
+  $$('[data-part]').forEach((el) => {
+    const v = Math.round((parts[el.dataset.part] || 1) * 100);
+    fillIfIdle(el, String(v));
+    $(`[data-partval="${el.dataset.part}"]`).textContent = `${v}%`;
+  });
 }
+$$('[data-part]').forEach((el) => el.addEventListener('input', () => {
+  $(`[data-partval="${el.dataset.part}"]`).textContent = `${el.value}%`;
+  act('updateSettings', { overlay: { parts: { [el.dataset.part]: Number(el.value) / 100 } } });
+}));
 
 function selectLayout(key, fromFrame) {
   lyKey = key || '';
@@ -549,9 +704,10 @@ $('#lyScale').addEventListener('input', (e) => {
 $('#lyResetOne').addEventListener('click', async () => {
   if (!lyKey) return;
   await act('resetOverlay', 'layout', lyKey);
+  if (lyKey === 'match') await act('resetOverlay', 'parts');
   toast('元の位置・大きさに戻しました');
 });
-$('#lyResetAll').addEventListener('click', async () => { await act('resetOverlay', 'layout'); toast('配置をすべて元に戻しました'); });
+$('#lyResetAll').addEventListener('click', async () => { await act('resetOverlay', 'layout'); await act('resetOverlay', 'parts'); toast('配置をすべて元に戻しました'); });
 $('#styleReset').addEventListener('click', async () => { await act('resetOverlay', 'style'); toast('見た目を元に戻しました'); });
 
 function buildTplGrid() {
@@ -560,12 +716,16 @@ function buildTplGrid() {
 
 // ---------- 操作 ----------
 const after = {
-  result: (r) => { if (r.value && r.value.streakOut) toast(`${r.value.streakOut.name} さん ${r.value.streakOut.streak}連勝で交代！`); },
+  result: (r) => {
+    if (r.value && r.value.streakOut) toast(`${r.value.streakOut.name} さん ${r.value.streakOut.streak}連勝で交代！`);
+    else if (r.value && r.value.switched && S.settings.games.order !== 'random') toast(`ゲームを「${r.value.switched}」に切り替えました`);
+  },
+  pickGame: (r) => { if (r.value) toast(`ゲームを「${r.value}」にしました`); },
+  nextGame: (r) => { if (r.value) toast(`ゲームを「${r.value}」にしました`); },
   undo: (r) => { if (r.value === false) toast('取り消せる操作がありません'); else if (!r.error) toast('取り消しました'); },
   postAnnounce: (r) => { if (r.value && !r.value.ok) toast(r.value.message); else if (r.value) toast('告知を送信キューに入れました'); },
   copyCandidate: (r) => { if (r.value) toast('コピーしました。YouTube のチャットに貼り付けてください'); },
   exportCsv: (r) => { if (r.value) toast(`保存しました：${r.value}`); },
-  newSession: () => { $('#newSessionConfirm').hidden = true; toast('新しい配信回を始めました'); },
   ocInstall: (r) => { if (!r.error) toast('プラグインを入れました。わんコメの「プラグイン」画面でスイッチをオンにしてください'); },
   ytLogin: (r) => { if (!r.error) toast('ブラウザで Google にログインしてください'); },
   startNext: (r) => { if (r.value === false) toast('参加者が足りません'); },
@@ -661,8 +821,163 @@ $('#targetInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.
 
 $('#soundTest').addEventListener('click', () => chime());
 
-$('#newSessionBtn').addEventListener('click', () => { $('#newSessionConfirm').hidden = false; });
-$('#newSessionCancel').addEventListener('click', () => { $('#newSessionConfirm').hidden = true; });
+// 配信情報ダイアログ（mode: 'new' 新しい配信を始める / 'edit' 今の配信の情報を変更）
+let sessMode = 'new';
+function openSessionDialog(mode) {
+  sessMode = mode;
+  const d = S.data;
+  const isNew = mode === 'new';
+  $('#sessDlgTitle').textContent = isNew ? '新しい配信を始める' : '配信情報の変更';
+  $('#sessOk').textContent = isNew ? 'はじめる' : '保存';
+  $('#sgGame').value = d.game || '';
+  $('#sgTitle').value = isNew ? '' : d.title || '';
+  $('#sgHost').value = S.settings.hostName || '';
+  $('#gameList').innerHTML = [...new Set([...(S.settings.recentGames || []), ...Object.values(S.coopPresets).map((v) => v.name)])]
+    .map((g) => `<option value="${esc(g)}">`).join('');
+  const players = Object.values(d.players).filter((p) => p.key !== 'host' && p.state !== 'removed').length;
+  const unit = isCoop() ? 'プレイ' : '試合';
+  $('#sessDlgNote').innerHTML = isNew
+    ? (players || d.history.length
+      ? `今の配信（参加者 ${players} 人・${d.history.length} ${unit}）は保存され、参加者・待機列・履歴が空になります。保存した記録は「対戦履歴 → 過去の配信データ」で見られます。<br>`
+      : '')
+      + '対戦形式・コマンド・オーバーレイなどの設定はそのまま引き継ぎます。'
+    : '変更は今の配信にすぐ反映されます（参加者・履歴はそのまま）。';
+  $('#sessDlg').showModal();
+  $('#sgGame').focus();
+}
+['#newSessionHead', '#newSessionBtn', '#newSessionSet'].forEach((id) => $(id).addEventListener('click', () => openWizard('new')));
+['#streamInfoBtn', '#editInfoBtn'].forEach((id) => $(id).addEventListener('click', () => openSessionDialog('edit')));
+$('#sessCancel').addEventListener('click', () => $('#sessDlg').close());
+$('#sessForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const info = { game: $('#sgGame').value, title: $('#sgTitle').value, hostName: $('#sgHost').value };
+  const r = await act(sessMode === 'new' ? 'newSession' : 'setStreamInfo', info);
+  if (r.error) return;
+  $('#sessDlg').close();
+  if (sessMode === 'new') {
+    $('nav button[data-v="dash"]').click();
+    toast('新しい配信を始めました');
+  } else {
+    toast('配信情報を保存しました');
+  }
+});
+// ---------- 起動時のセットアップ ----------
+const wz = { genre: 'versus', entry: 'open', hist: [] };
+function wzShow(step, push = true) {
+  const cur = $('#wiz .wstep:not([hidden])');
+  if (push && cur && cur.dataset.step !== step) wz.hist.push(cur.dataset.step);
+  $$('#wiz .wstep').forEach((el) => { el.hidden = el.dataset.step !== step; });
+  const first = $(`#wiz .wstep[data-step="${step}"] input:not([type=checkbox])`);
+  if (first && !first.value) first.focus();
+}
+function fillGameList() {
+  $('#gameList').innerHTML = [...new Set([...(S.settings.games.list || []), ...(S.settings.recentGames || []), ...Object.values(S.coopPresets).map((v) => v.name)])]
+    .map((g) => `<option value="${esc(g)}">`).join('');
+}
+// from: 'start'（起動時）| 'new'（「新しい配信を始める」ボタン：ジャンル選択から）
+function openWizard(from = 'start') {
+  const d = S.data;
+  const players = Object.values(d.players).filter((p) => p.key !== 'host' && p.state !== 'removed').length;
+  const fmt = isCoop() ? `協力プレイ（${labels().name}）` : d.entry === 'fixed' ? '対戦・指定したプレイヤー' : '対戦・途中参加型';
+  $('#wzCurrent').textContent = `今の設定：${d.game ? `${d.game}・` : ''}${fmt}・参加者 ${players} 人・${d.history.length} ${isCoop() ? 'プレイ' : '試合'}`;
+  fillGameList();
+  const s = S.settings;
+  $('#wzFGame').value = $('#wzOGame').value = d.game || '';
+  $('#wzFirstTo').value = String(s.firstTo > 1 ? s.firstTo : 10);
+  if (!$('#wzFirstTo').value) $('#wzFirstTo').value = '10';
+  $('#wzOFirstTo').value = String(s.firstTo);
+  if (!$('#wzOFirstTo').value) $('#wzOFirstTo').value = '1';
+  $('#wzTeam').value = String(s.teamSize);
+  $('#wzMode').value = s.mode;
+  $('#wzOHost').value = $('#wzCHost').value = s.hostName;
+  ['#wzFTitle', '#wzOTitle', '#wzCTitle'].forEach((id) => { $(id).value = ''; });
+  if (d.entry === 'fixed' && d.current) { // 前回の 2 人を入れておく
+    const [a, b] = d.current.teams;
+    [[a[0], 'P1'], [b[0], 'P2']].forEach(([k, n]) => {
+      $(`#wz${n}`).value = P(k).name; $(`#wz${n}id`).value = P(k).gameId || ''; $(`#wz${n}host`).checked = k === 'host';
+    });
+  }
+  wz.hist = [];
+  wzShow(from === 'new' ? 'genre' : 'start', false);
+  if (!$('#wiz').open) $('#wiz').showModal();
+}
+$('#wiz').addEventListener('click', async (e) => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  if (t.dataset.wz === 'continue') { $('#wiz').close(); toast('現在の設定のまま続けます'); }
+  else if (t.dataset.wz === 'new') wzShow('genre');
+  else if (t.dataset.genre) {
+    wz.genre = t.dataset.genre;
+    if (wz.genre === 'versus') wzShow('entry');
+    else {
+      const p = S.coopPresets[wz.genre];
+      $('#wzCoopTitle').textContent = `協力プレイ（${p.name}）`;
+      $('#wzCGame').value = S.data.game && S.settings.coop.preset === wz.genre ? S.data.game : p.name.split(' / ')[0];
+      $('#wzParty').value = String(p.partySize);
+      wzShow('coop');
+    }
+  } else if (t.dataset.entry) { wz.entry = t.dataset.entry; wzShow(wz.entry === 'fixed' ? 'fixed' : 'open'); }
+  else if (t.hasAttribute('data-wzback')) wzShow(wz.hist.pop() || 'start', false);
+  else if (t.dataset.layout === 'yes') {
+    $('#wiz').close();
+    $('nav button[data-v="overlay"]').click();
+    toast('プレビューの枠をドラッグで移動、ホイールで拡大・縮小できます');
+  } else if (t.dataset.layout === 'no') wzShow('later');
+  else if (t.hasAttribute('data-wzclose')) { $('#wiz').close(); $('nav button[data-v="dash"]').click(); }
+});
+// 「自分（配信者）」は片方だけ。チェックしたら名前に配信者の名前を入れる
+[['#wzP1host', '#wzP2host', '#wzP1'], ['#wzP2host', '#wzP1host', '#wzP2']].forEach(([me, other, name]) => $(me).addEventListener('change', () => {
+  if ($(me).checked) { $(other).checked = false; if (!$(name).value) $(name).value = S.settings.hostName; }
+}));
+async function wzSubmit(cfg) {
+  const r = await act('setupStream', cfg);
+  if (r.error || !r.value || !r.value.ok) { if (r.value && r.value.error) toast(r.value.error); return; }
+  const ft = cfg.firstTo > 1 ? `${cfg.firstTo}先` : '1本勝負';
+  $('#wzDoneNote').textContent = cfg.entry === 'fixed'
+    ? `${cfg.players.map((p) => p.name || S.settings.hostName).join(' vs ')}（${ft}）の対戦を組みました。`
+    : cfg.genre === 'versus' ? `チャットの参加受付を始めました（${ft}）。` : 'チャットの参加受付を始めました。';
+  wzShow('layout');
+}
+$('#wzFixed').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const pl = (n) => ({ name: $(`#wz${n}`).value.trim(), id: $(`#wz${n}id`).value.trim(), host: $(`#wz${n}host`).checked });
+  const players = [pl('P1'), pl('P2')];
+  if (players.some((p) => !p.name && !p.host)) return toast('プレイヤーの名前を 2 人分入れてください');
+  wzSubmit({ genre: 'versus', entry: 'fixed', players, game: $('#wzFGame').value, title: $('#wzFTitle').value, firstTo: Number($('#wzFirstTo').value) });
+});
+$('#wzOpen').addEventListener('submit', (e) => {
+  e.preventDefault();
+  wzSubmit({ genre: 'versus', entry: 'open', game: $('#wzOGame').value, title: $('#wzOTitle').value, hostName: $('#wzOHost').value,
+    teamSize: Number($('#wzTeam').value), mode: $('#wzMode').value, firstTo: Number($('#wzOFirstTo').value) });
+});
+$('#wzCoop').addEventListener('submit', (e) => {
+  e.preventDefault();
+  wzSubmit({ genre: wz.genre, entry: 'open', game: $('#wzCGame').value, title: $('#wzCTitle').value, hostName: $('#wzCHost').value, partySize: Number($('#wzParty').value) });
+});
+
+// ゲーム候補ダイアログ
+function openGameDialog() {
+  const g = S.settings.games;
+  $('#gdList').value = g.list.join('\n');
+  $('#gdEvery').value = String(g.every);
+  if ($('#gdEvery').value !== String(g.every)) {
+    $('#gdEvery').insertAdjacentHTML('beforeend', `<option value="${g.every}">${g.every}試合ごと</option>`);
+    $('#gdEvery').value = String(g.every);
+  }
+  $('#gdOrder').value = g.order;
+  $('#gameDlg').showModal();
+  $('#gdList').focus();
+}
+['#gbEdit', '#editGamesBtn'].forEach((id) => $(id).addEventListener('click', openGameDialog));
+$('#gameCancel').addEventListener('click', () => $('#gameDlg').close());
+$('#gameForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const list = $('#gdList').value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const r = await act('updateSettings', { games: { list, every: Number($('#gdEvery').value), order: $('#gdOrder').value } });
+  if (r.error) return;
+  $('#gameDlg').close();
+  toast(list.length ? `ゲームの候補を保存しました（${list.length} 件）` : 'ゲームの候補を空にしました');
+});
 $('#copyOv').addEventListener('click', async () => { await act('copy', $('#ovUrl').value); toast('コピーしました'); });
 
 // 設定項目：変更したら即保存
@@ -764,5 +1079,11 @@ new ResizeObserver(fitFrame).observe($('.stagewrap'));
 
 // ---------- 起動 ----------
 buildTplGrid();
-window.api.onState((s) => { S = s; render(); });
-window.api.getState().then((s) => { S = s; render(); });
+let wizardChecked = false;
+function onFirstState() {
+  if (wizardChecked) return;
+  wizardChecked = true;
+  if (S.settings.startupWizard && !S.automated) openWizard('start');
+}
+window.api.onState((s) => { S = s; render(); onFirstState(); });
+window.api.getState().then((s) => { S = s; render(); onFirstState(); });

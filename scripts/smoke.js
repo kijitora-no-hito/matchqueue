@@ -17,8 +17,9 @@ module.exports = async function smoke({ app, win, actions, engine }) {
     if (level === 'error' || level === 3) errors.push(e.message ?? e.params?.message);
   });
   const shot = async (name) => {
+    win.webContents.invalidate(); // 裏に隠れたウィンドウでも描き直させる（古い画像が撮れるのを防ぐ）
     await sleep(400);
-    const img = await win.webContents.capturePage();
+    const img = await win.webContents.capturePage(undefined, { stayHidden: true });
     fs.writeFileSync(path.join(out, `${name}.png`), img.toPNG());
   };
   const view = (v) => win.webContents.executeJavaScript(`document.querySelector('nav button[data-v="${v}"]').click()`);
@@ -28,6 +29,18 @@ module.exports = async function smoke({ app, win, actions, engine }) {
     await new Promise((r) => (win.webContents.isLoading() ? win.webContents.once('did-finish-load', r) : r()));
     await sleep(500);
     await shot('01-empty');
+    // 新しい配信を始めるダイアログ（ヘッダーのボタン）
+    await win.webContents.executeJavaScript(`document.getElementById('newSessionHead').click()`);
+    await shot('01a-new-session');
+    await win.webContents.executeJavaScript(`(() => {
+      document.getElementById('sgGame').value = 'スプラトゥーン3';
+      document.getElementById('sgTitle').value = '視聴者参加型ルームマッチ #12';
+      document.getElementById('sgHost').value = 'きじとら';
+      document.getElementById('sessOk').click();
+    })()`);
+    await sleep(300);
+    if (engine.data.game !== 'スプラトゥーン3' || engine.P('host').name !== 'きじとら') errors.push('新しい配信のダイアログで配信情報が保存されていない');
+    await shot('01b-after-new-session');
 
     const joins = [
       ['たけのこ隊長', '!参加 Takenoko#1234'], ['sora_gg', '！参加　SORA-77'], ['みけねこ', '!参加'],
@@ -82,6 +95,78 @@ module.exports = async function smoke({ app, win, actions, engine }) {
     await view('format'); await shot('10-format');
     await view('history'); await shot('11-history');
 
+    // 3対3・12対12（ボーダーブレイクモード）
+    await actions.updateSettings({ teamSize: 3, hostPlay: 'off', mode: 'rotation' });
+    for (let i = 0; i < 6; i++) actions.testChat(`三人目${i}`, `!参加 TRIO-${i}`);
+    actions.result(1);
+    await view('dash'); await sleep(1200); await shot('11a-dash-3v3');
+    await actions.updateSettings({ teamSize: 12 });
+    for (let i = 0; i < 24; i++) actions.testChat(`ボダ${i}号機`, `!参加 BB-${1000 + i}`);
+    actions.result(1);
+    await view('dash'); await sleep(1200); await shot('11b-dash-12v12');
+    await view('overlay'); await sleep(1500); await shot('11c-overlay-12v12');
+    if (!engine.data.current || engine.data.current.teams[0].length !== 12) errors.push('12対12 の試合が組まれていない');
+    // 10先（10本先取）：1 本ずつ結果を入れ、終わった対戦の結果が残るか
+    await actions.updateSettings({ teamSize: 1, hostPlay: 'off', mode: 'winner', firstTo: 10 });
+    actions.cancelMatch();
+    actions.startNext();
+    for (const w of [1, 2, 1, 1, 2, 2, 1, 1, 1, 2, 1, 1, 2, 1, 2, 1]) actions.result(w); // 左 10 - 右 6 で決着
+    const h10 = engine.data.history[0];
+    if (!h10 || h10.firstTo !== 10 || h10.score.join('-') !== '10-6') errors.push('10先の結果が履歴に入っていない');
+    for (const w of [2, 1, 2]) actions.result(w); // 次の対戦の途中（1-2）
+    await view('dash'); await sleep(1500); await shot('11d-dash-first-to-10');
+    await view('overlay'); await sleep(2500);
+    await win.webContents.executeJavaScript("(() => { const s = document.querySelector('#lySel'); s.value = 'match'; s.dispatchEvent(new Event('change')); })()");
+    await sleep(800); await shot('11e-overlay-first-to-10');
+    await view('history'); await sleep(1500); await shot('11f-history-first-to-10');
+    const last = await win.webContents.executeJavaScript(`document.querySelectorAll('#match .lastres ol.games li').length`);
+    if (last < 10) errors.push(`直前の結果のリストが表示されていない: ${last}`);
+
+    // 特別ルール：点差の付いたマッチポイントで自動発動（ギラギラ表示）
+    await actions.updateSettings({ bonus: { enabled: true } });
+    actions.cancelMatch(); actions.startNext();
+    // 配信画面（OBS と同じ、編集モードでない）を別ウィンドウで開いて特別ルール・勝者テロップを撮る
+    const { BrowserWindow } = require('electron');
+    const ov = new BrowserWindow({ width: 1920, height: 1080, show: false, useContentSize: true, webPreferences: { offscreen: true, backgroundThrottling: false } });
+    await ov.loadURL('http://127.0.0.1:17899/overlay');
+    await sleep(800);
+    const ovShot = async (name) => { ov.webContents.invalidate(); await sleep(400); fs.writeFileSync(path.join(out, `${name}.png`), (await ov.webContents.capturePage(undefined, { stayHidden: true })).toPNG()); };
+    // 結果が増えても対戦カードの位置が動かないこと（先取制は最初から全試合分の枠を確保）
+    await sleep(800);
+    const cardTop = () => ov.webContents.executeJavaScript("Math.round(document.querySelector('#match').getBoundingClientRect().top)");
+    const top0 = await cardTop();
+    await ovShot('11h0-obs-first-to-empty');
+    actions.result(1);
+    await sleep(800);
+    const top1 = await cardTop();
+    if (top0 !== top1) errors.push(`結果が入ると対戦カードが動く: ${top0} → ${top1}`);
+    actions.undo();
+    for (const w of [1, 1, 1, 1, 2, 1, 1, 1, 1, 1]) actions.result(w); // 9-1
+    if (!engine.data.current || engine.data.current.bonus !== 30000000) errors.push('特別ルールが自動発動していない');
+    await view('dash'); await sleep(1500); await shot('11g-dash-bonus');
+    await view('overlay'); await sleep(2500); await shot('11h-overlay-bonus');
+    await sleep(1200); await ovShot('11h2-obs-bonus');
+    actions.result(2); // 大逆転
+    await sleep(1500); await ovShot('11h3-obs-winner');
+    const wt = await ov.webContents.executeJavaScript("[document.querySelector('#wintelop').hidden, document.querySelector('#wl').textContent, document.querySelector('#match').textContent]");
+    if (wt[0] || !/勝者/.test(wt[1])) errors.push('配信画面に勝者テロップが出ていない: ' + JSON.stringify(wt));
+    ov.destroy();
+    if (engine.data.history[0].winSide !== 1) errors.push('特別ルールの 1 本で逆転していない');
+    await view('dash'); await sleep(1200); await shot('11i-dash-bonus-result');
+    await actions.updateSettings({ bonus: { enabled: false } });
+
+    // ゲーム候補・ルーレット
+    await actions.updateSettings({ firstTo: 1, games: { list: ['スマブラ', 'スト6', '鉄拳8', 'ギルティギア'], every: 3, order: 'random' } });
+    actions.pickGame('スマブラ');
+    await view('dash'); await sleep(1200); await shot('11j-dash-gamebar');
+    actions.spinGame();
+    await sleep(700); await shot('11k-dash-roulette-spin');
+    await sleep(2200); await shot('11l-dash-roulette-done');
+    if (engine.data.game === 'スマブラ') errors.push('ルーレットでゲームが替わっていない');
+    await sleep(2500);
+    await actions.updateSettings({ firstTo: 1 });
+    await actions.updateSettings({ teamSize: 2, hostPlay: 'always', mode: 'winner' });
+
     // 協力プレイ（ソウル系 3人PT）
     await actions.updateSettings({ format: 'coop', coop: { preset: 'souls' } });
     actions.setTarget('忌み鬼マルギット');
@@ -124,6 +209,32 @@ module.exports = async function smoke({ app, win, actions, engine }) {
     if (after !== before - 1) throw new Error(`貼り付け後に候補が消えていない: ${before} → ${after}`);
     await shot('20-dash-pasted');
     plugin.destroy();
+
+    // 起動時のセットアップ：新たにセットアップ → 対戦ゲーム → 指定したプレイヤー → 2 人・ゲーム・10先 → レイアウトは今はしない
+    const js = (code) => win.webContents.executeJavaScript(code);
+    const click = (sel) => js(`document.querySelector('${sel}').click()`);
+    await view('dash');
+    await js('openWizard("start")');
+    await sleep(1300); await shot('21a-wizard-start');
+    await click('#wiz [data-wz="new"]'); await sleep(1300); await shot('21b-wizard-genre');
+    await click('#wiz [data-genre="versus"]'); await sleep(1300); await shot('21c-wizard-entry');
+    await click('#wiz [data-entry="fixed"]');
+    await js(`(() => {
+      document.querySelector('#wzP1').value = '';
+      document.querySelector('#wzP1host').checked = true; document.querySelector('#wzP1host').dispatchEvent(new Event('change'));
+      document.querySelector('#wzP2host').checked = false;
+      document.querySelector('#wzP2').value = 'すみ'; document.querySelector('#wzP2id').value = 'sumi';
+      document.querySelector('#wzFGame').value = 'スト6'; document.querySelector('#wzFirstTo').value = '10';
+    })()`);
+    await sleep(1300); await shot('21d-wizard-fixed');
+    await js(`document.querySelector('#wzFixed').requestSubmit()`);
+    await sleep(1300); await shot('21e-wizard-layout');
+    if (engine.data.entry !== 'fixed' || !engine.data.current || engine.teamName(engine.data.current.teams[1]) !== 'すみ' || engine.settings.firstTo !== 10 || engine.data.game !== 'スト6') {
+      errors.push('セットアップ（指定したプレイヤー）が反映されていない');
+    }
+    await click('#wiz [data-layout="no"]'); await sleep(1300); await shot('21f-wizard-later');
+    await click('#wiz [data-wzclose]'); await sleep(1300); await shot('21g-dash-fixed');
+    if (await js(`document.querySelector('#wiz').open`)) errors.push('セットアップ画面が閉じない');
 
     fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify({ ok: true, errors }, null, 2));
   } catch (e) {

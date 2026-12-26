@@ -3,3 +3,5 @@ dist/
 .smoke/
 .guide/
 docs/images/guide/result.json
+/.video/
+/video/

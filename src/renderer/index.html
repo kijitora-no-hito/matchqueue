@@ -11,7 +11,8 @@
   <header>
     <div class="logo">Match<b>Queue</b></div>
     <div class="yt-pill" id="ytPill"><i></i><span>YouTube 未接続</span></div>
-    <div class="hstat ellipsis" id="streamTitle"></div>
+    <button class="streaminfo" id="streamInfoBtn" title="この配信のゲーム名・タイトル・配信者の名前を変更"><span class="sg" id="siGame"></span><span class="st" id="siTitle"></span><span class="pen">✎</span></button>
+    <button class="btn newsess" id="newSessionHead" title="今の配信を保存して、参加者・待機列・履歴が空の新しい配信を始めます">＋ 新しい配信を始める</button>
     <div class="spacer"></div>
     <div class="hstat">参加者<strong id="hCount">0</strong></div>
     <div class="hstat">待機<strong id="hQueue">0</strong></div>
@@ -52,11 +53,23 @@
       </div>
 
       <div class="col">
+        <div class="gamebar" id="gamebar">
+          <span class="gnow" id="gbNow"></span>
+          <span class="gchips" id="gbChips"></span>
+          <span class="gleft small" id="gbLeft"></span>
+          <span class="gbtns">
+            <button class="btn sm" data-act="nextGame" id="gbNext" title="候補の順番で次のゲームへ">次のゲーム ▶</button>
+            <button class="btn sm primary" data-act="spinGame" id="gbSpin" title="候補からランダムに選びます（今のゲーム以外）">🎲 ルーレット</button>
+            <button class="btn sm" id="gbEdit">候補を編集</button>
+          </span>
+        </div>
         <div class="quickbar" id="quickbar">
           <label>種類<select data-set="format"><option value="versus">対戦</option><option value="coop">協力プレイ</option></select></label>
           <span class="qgroup" id="qVersus">
-            <label>人数<select data-set="teamSize" data-type="num"><option value="1">1対1</option><option value="2">2対2</option></select></label>
+            <label>人数<select data-set="teamSize" data-type="num"><option value="1">1対1</option><option value="2">2対2</option><option value="3">3対3</option><option value="4">4対4</option><optgroup label="ボーダーブレイクモード"><option value="10">10対10</option><option value="12">12対12</option></optgroup></select></label>
             <label>進め方<select data-set="mode"><option value="winner">勝ち抜き</option><option value="rotation">ローテーション</option></select></label>
+            <label title="何本先に取ったら勝ちか（10先 = 10本先取）">先取<select data-set="firstTo" data-type="num"><option value="1">1本勝負</option><option value="2">2先</option><option value="3">3先</option><option value="5">5先</option><option value="7">7先</option><option value="10">10先</option><option value="15">15先</option><option value="20">20先</option></select></label>
+            <label class="chk" title="点差の付いたマッチポイントで「次の試合を取った方に3000万ポイント！！」を出す（先取制の時だけ）" id="qBonus"><input type="checkbox" data-set="bonus.enabled"> 特別ルール</label>
             <label>配信者<select data-set="hostPlay"><option value="off">参加しない</option><option value="queue">列に並ぶ</option><option value="always">毎試合出る</option><option value="champion">勝ち抜きの王者役</option></select></label>
             <button class="btn sm" data-act="hostJoin" id="hostJoinBtn" hidden>配信者を列に入れる</button>
           </span>
@@ -162,9 +175,19 @@
         <div class="grid2">
           <div class="card">
             <h4>ルール</h4>
+            <div class="field"><label>先取数</label><select data-set="firstTo" data-type="num"><option value="1">1本勝負</option><option value="2">2先</option><option value="3">3先</option><option value="5">5先</option><option value="7">7先</option><option value="10">10先</option><option value="15">15先</option><option value="20">20先</option></select><span class="small mute">10先 = 10本先取</span></div>
             <div class="field"><label>連勝上限（勝ち抜き）</label><select data-set="maxStreak" data-type="num"><option value="1">1（毎回交代）</option><option value="2">2</option><option value="3">3</option><option value="5">5</option><option value="99">なし</option></select></div>
             <div class="field"><label>対戦後</label><select data-set="rejoin" data-type="bool"><option value="true">待機列の最後尾に戻る</option><option value="false">1回で終了</option></select></div>
-            <div class="field"><label>配信者の表示名</label><input data-set="hostName"></div>
+          </div>
+          <div class="card span2">
+            <h4>特別ルール（先取制の盛り上げ用）</h4>
+            <p class="small mute">点差が付いたままマッチポイントになったら「次の試合を取った方に3000万ポイント！！」を出して、逆転のチャンスを作ります。
+              発動するとオーバーレイと進行画面にギラギラした文字で表示し、チャットにもお知らせします。先取制（2先以上）の時だけ使えます。</p>
+            <div class="field"><label>特別ルール</label><select data-set="bonus.enabled" data-type="bool"><option value="false">OFF（使わない）</option><option value="true">ON（使う）</option></select></div>
+            <div class="field"><label>発動のしかた</label><select data-set="bonus.auto" data-type="bool"><option value="true">マッチポイントで点差があれば自動</option><option value="false">ボタンを押した時だけ</option></select></div>
+            <div class="field"><label>自動で出す点差</label><select data-set="bonus.gap" data-type="num"><option value="1">1点差以上</option><option value="2">2点差以上</option><option value="3">3点差以上</option><option value="5">5点差以上</option></select></div>
+            <div class="field"><label>ポイント</label><input type="number" min="2" data-set="bonus.points" data-type="num" class="w200"><span class="small mute" id="bonusPtsView"></span></div>
+            <div class="field"><label>表示する文字</label><input data-set="bonus.text" maxlength="60" class="grow"><span class="small mute">{points} がポイントに置き換わります</span></div>
           </div>
           <div class="card">
             <h4>参加条件</h4>
@@ -187,12 +210,7 @@
           <button class="btn" data-act="exportCsv">CSV 出力</button>
           <button class="btn" data-act="openSessionsFolder">過去の配信データ</button>
           <span class="spacer"></span>
-          <button class="btn danger" id="newSessionBtn">新しい配信回を始める</button>
-        </div>
-        <div class="confirm" id="newSessionConfirm" hidden>
-          今の参加者・待機列・履歴を保存して空にします。よろしいですか？
-          <button class="btn danger" data-act="newSession">はじめる</button>
-          <button class="btn" id="newSessionCancel">やめる</button>
+          <button class="btn primary" id="newSessionBtn">＋ 新しい配信を始める</button>
         </div>
         <div class="card flush"><div class="tablewrap"><table id="htable"></table></div></div>
       </div>
@@ -231,6 +249,13 @@
                 <div class="field"><label class="lw">大きさ</label><input type="range" id="lyScale" min="30" max="300" step="5" class="grow"><span id="lyScaleVal" class="small mute w40"></span></div>
                 <div class="field"><label class="lw">位置</label>
                   X <input type="number" id="lyX" class="w70"> Y <input type="number" id="lyY" class="w70">
+                </div>
+                <div id="lyParts" hidden>
+                  <div class="small mute" style="margin:6px 0 2px">中の部分ごとの大きさ</div>
+                  <div class="field"><label class="lw">MATCH・先取の帯</label><input type="range" data-part="round" min="30" max="300" step="5" class="grow"><span class="small mute w40" data-partval="round"></span></div>
+                  <div class="field"><label class="lw">対戦カード</label><input type="range" data-part="card" min="30" max="300" step="5" class="grow"><span class="small mute w40" data-partval="card"></span></div>
+                  <div class="field"><label class="lw">結果の一覧</label><input type="range" data-part="games" min="30" max="300" step="5" class="grow"><span class="small mute w40" data-partval="games"></span></div>
+                  <div class="field"><label class="lw">特別ルールの文字</label><input type="range" data-part="bonus" min="30" max="300" step="5" class="grow"><span class="small mute w40" data-partval="bonus"></span></div>
                 </div>
                 <button class="btn sm" id="lyResetOne">この要素を元の位置・大きさに戻す</button>
               </div>
@@ -276,6 +301,18 @@
       <div class="page">
         <h2>設定</h2>
         <div class="grid2">
+          <div class="card span2">
+            <h4>配信者・この配信</h4>
+            <div class="field"><label>配信者の名前</label><input data-set="hostName" maxlength="30" class="w200"><span class="small mute">対戦カード・告知・オーバーレイに出ます</span></div>
+            <div class="field"><label>この配信のゲーム</label><span id="setGame"></span></div>
+            <div class="field"><label>配信タイトル</label><span id="setTitle"></span></div>
+            <div class="field"><label>ゲームの候補</label><span id="setGames"></span></div>
+            <div class="field"><label></label>
+              <button class="btn" id="editInfoBtn">配信情報を変更</button>
+              <button class="btn" id="editGamesBtn">ゲームの候補を編集</button>
+              <button class="btn primary" id="newSessionSet">＋ 新しい配信を始める</button>
+            </div>
+          </div>
           <div class="card span2">
             <h4>わんコメ連携 <span class="tag join">かんたん・おすすめ</span></h4>
             <p class="small mute">コメントビューア「わんコメ」が受け取ったコメントを MatchQueue に転送します。Google Cloud の設定は不要です。
@@ -339,7 +376,7 @@
           </div>
           <div class="card span2">
             <h4>投稿テンプレート</h4>
-            <p class="small mute">変数：{no} 試合番号 {p1} {p2} 対戦者 {next} 次の人 {name} 相手の名前 {id} ゲーム内ID {pos} 順番 {cmd} 参加コマンド {n} 残りの数 {last} 最後の番号 {unit} 試合／プレイ</p>
+            <p class="small mute">変数：{no} 試合番号 {p1} {p2} 対戦者 {next} 次の人 {name} 相手の名前 {id} ゲーム内ID {pos} 順番 {cmd} 参加コマンド {n} 残りの数 {last} 最後の番号 {unit} 試合／プレイ {game} ゲーム名 {host} 配信者の名前 {rule} 先取数（10先など） {win} 勝者 {score} スコア</p>
             <div class="tplgrid" id="tplGrid"></div>
           </div>
           <div class="card">
@@ -356,6 +393,122 @@
     </section>
   </main>
 </div>
+<dialog id="sessDlg">
+  <form id="sessForm" autocomplete="off">
+    <h3 id="sessDlgTitle">新しい配信を始める</h3>
+    <div class="field"><label>ゲーム名</label><input id="sgGame" list="gameList" maxlength="60" class="grow" placeholder="例：スプラトゥーン3、エルデンリング"></div>
+    <datalist id="gameList"></datalist>
+    <div class="field"><label>配信タイトル<br><span class="small mute">任意</span></label><input id="sgTitle" maxlength="100" class="grow" placeholder="例：視聴者参加型ルームマッチ #12"></div>
+    <div class="field"><label>配信者の名前</label><input id="sgHost" maxlength="30" class="grow" placeholder="対戦カードや告知に出る名前"></div>
+    <p class="small mute dlgnote" id="sessDlgNote"></p>
+    <div class="dlgbtns">
+      <button type="button" class="btn" id="sessCancel">やめる</button>
+      <button type="submit" class="btn primary" id="sessOk">はじめる</button>
+    </div>
+  </form>
+</dialog>
+<!-- 起動時のセットアップ -->
+<dialog id="wiz" class="wiz">
+  <div class="wstep" data-step="start">
+    <h3>配信の準備</h3>
+    <p class="small mute" id="wzCurrent"></p>
+    <div class="wchoices">
+      <button type="button" class="wchoice" data-wz="continue"><b>現在の設定のまま続ける</b><span>前回の参加者・待機列・設定をそのまま使います</span></button>
+      <button type="button" class="wchoice primary" data-wz="new"><b>新たに配信をセットアップする</b><span>今の配信を保存して、ゲーム・参加のしかたを選び直します</span></button>
+    </div>
+    <label class="small chk wfoot"><input type="checkbox" data-set="startupWizard"> 起動時にこの画面を表示する</label>
+  </div>
+
+  <div class="wstep" data-step="genre" hidden>
+    <h3>ジャンルを選んでください</h3>
+    <div class="wchoices">
+      <button type="button" class="wchoice" data-genre="versus"><b>対戦ゲーム</b><span>格闘ゲーム・対戦ゲームなど。1対1〜、10先などの先取制</span></button>
+      <button type="button" class="wchoice" data-genre="souls"><b>協力プレイ（エルデンリング / ダークソウル）</b><span>あなたのパーティーに視聴者がゲストで入ってボスに挑む</span></button>
+      <button type="button" class="wchoice" data-genre="edf"><b>協力プレイ（地球防衛軍）</b><span>あなたと視聴者でミッションに挑む</span></button>
+    </div>
+    <div class="dlgbtns"><button type="button" class="btn" data-wzback>戻る</button></div>
+  </div>
+
+  <div class="wstep" data-step="entry" hidden>
+    <h3>参加のしかた</h3>
+    <div class="wchoices">
+      <button type="button" class="wchoice" data-entry="open"><b>途中参加型</b><span>視聴者がチャットで「!参加 ゲーム内ID」→ 待機列から順番に対戦</span></button>
+      <button type="button" class="wchoice" data-entry="fixed"><b>指定したプレイヤー</b><span>決まった 2 人で対戦（10先など）。チャットからの参加は受け付けません</span></button>
+    </div>
+    <div class="dlgbtns"><button type="button" class="btn" data-wzback>戻る</button></div>
+  </div>
+
+  <form class="wstep" data-step="fixed" id="wzFixed" hidden autocomplete="off">
+    <h3>指定したプレイヤーで対戦</h3>
+    <div class="wplayers">
+      <div class="wp p1"><div class="wplabel">プレイヤー 1（左）</div>
+        <input id="wzP1" maxlength="30" placeholder="名前">
+        <input id="wzP1id" maxlength="32" placeholder="ゲーム内ID（任意）">
+        <label class="small chk"><input type="checkbox" id="wzP1host"> 自分（配信者）</label></div>
+      <div class="wvs">VS</div>
+      <div class="wp p2"><div class="wplabel">プレイヤー 2（右）</div>
+        <input id="wzP2" maxlength="30" placeholder="名前">
+        <input id="wzP2id" maxlength="32" placeholder="ゲーム内ID（任意）">
+        <label class="small chk"><input type="checkbox" id="wzP2host"> 自分（配信者）</label></div>
+    </div>
+    <div class="field"><label>使用ゲーム</label><input id="wzFGame" list="gameList" maxlength="60" class="grow" placeholder="例：スト6"></div>
+    <div class="field"><label>試合本数</label><select id="wzFirstTo"><option value="1">1本勝負</option><option value="3">3先</option><option value="5">5先</option><option value="7">7先</option><option value="10">10先</option><option value="15">15先</option><option value="20">20先</option></select><span class="small mute">10先 = 先に 10 本取った方の勝ち</span></div>
+    <div class="field"><label>配信タイトル<br><span class="small mute">任意</span></label><input id="wzFTitle" maxlength="100" class="grow"></div>
+    <div class="dlgbtns"><button type="button" class="btn" data-wzback>戻る</button><button type="submit" class="btn primary">次へ</button></div>
+  </form>
+
+  <form class="wstep" data-step="open" id="wzOpen" hidden autocomplete="off">
+    <h3>途中参加型の対戦</h3>
+    <div class="field"><label>使用ゲーム</label><input id="wzOGame" list="gameList" maxlength="60" class="grow" placeholder="例：スマブラ"></div>
+    <div class="field"><label>人数</label><select id="wzTeam"><option value="1">1対1</option><option value="2">2対2</option><option value="3">3対3</option><option value="4">4対4</option><option value="10">10対10（ボーダーブレイクモード）</option><option value="12">12対12（ボーダーブレイクモード）</option></select></div>
+    <div class="field"><label>進め方</label><select id="wzMode"><option value="winner">勝ち抜き（勝った人が残る）</option><option value="rotation">ローテーション（全員に均等に出番）</option></select></div>
+    <div class="field"><label>試合本数</label><select id="wzOFirstTo"><option value="1">1本勝負</option><option value="3">3先</option><option value="5">5先</option><option value="7">7先</option><option value="10">10先</option><option value="15">15先</option><option value="20">20先</option></select></div>
+    <div class="field"><label>配信者の名前</label><input id="wzOHost" maxlength="30" class="grow"></div>
+    <div class="field"><label>配信タイトル<br><span class="small mute">任意</span></label><input id="wzOTitle" maxlength="100" class="grow"></div>
+    <div class="dlgbtns"><button type="button" class="btn" data-wzback>戻る</button><button type="submit" class="btn primary">次へ</button></div>
+  </form>
+
+  <form class="wstep" data-step="coop" id="wzCoop" hidden autocomplete="off">
+    <h3 id="wzCoopTitle">協力プレイ</h3>
+    <div class="field"><label>使用ゲーム</label><input id="wzCGame" list="gameList" maxlength="60" class="grow"></div>
+    <div class="field"><label>パーティー人数<br><span class="small mute">あなたを含む</span></label><select id="wzParty"><option value="2">2人</option><option value="3">3人</option><option value="4">4人</option></select></div>
+    <div class="field"><label>配信者の名前</label><input id="wzCHost" maxlength="30" class="grow"></div>
+    <div class="field"><label>配信タイトル<br><span class="small mute">任意</span></label><input id="wzCTitle" maxlength="100" class="grow"></div>
+    <p class="small mute">視聴者はチャットで「!参加 ゲーム内ID」と書き込むと参加できます。</p>
+    <div class="dlgbtns"><button type="button" class="btn" data-wzback>戻る</button><button type="submit" class="btn primary">次へ</button></div>
+  </form>
+
+  <div class="wstep" data-step="layout" hidden>
+    <h3>配信レイアウトの設定をしますか？</h3>
+    <p class="small mute">OBS に表示する対戦カード・待機列などの位置・大きさ・色を、プレビューを見ながら調整できます。</p>
+    <div class="wchoices">
+      <button type="button" class="wchoice primary" data-layout="yes"><b>設定する</b><span>「配信オーバーレイ」画面を開きます</span></button>
+      <button type="button" class="wchoice" data-layout="no"><b>今はしない</b><span>このまま配信を始めます</span></button>
+    </div>
+  </div>
+
+  <div class="wstep" data-step="later" hidden>
+    <h3>準備ができました</h3>
+    <p>配信レイアウトは、あとから画面左の <b>「配信オーバーレイ」</b> でいつでも変更できます。</p>
+    <p class="small mute" id="wzDoneNote"></p>
+    <div class="dlgbtns"><button type="button" class="btn primary" data-wzclose>はじめる</button></div>
+  </div>
+</dialog>
+<dialog id="gameDlg">
+  <form id="gameForm" autocomplete="off">
+    <h3>使うゲームの候補</h3>
+    <div class="field top"><label>候補<br><span class="small mute">1行に1つ</span></label><textarea id="gdList" rows="7" class="grow" placeholder="例：&#10;スマブラ&#10;スト6&#10;鉄拳8"></textarea></div>
+    <div class="field"><label>切り替え</label><select id="gdEvery"><option value="0">手動（ボタンで切り替え）</option><option value="1">1試合ごと</option><option value="2">2試合ごと</option><option value="3">3試合ごと</option><option value="5">5試合ごと</option><option value="10">10試合ごと</option></select></div>
+    <div class="field"><label>次のゲーム</label><select id="gdOrder"><option value="order">候補の順番どおり</option><option value="random">ルーレット（ランダム）</option></select></div>
+    <p class="small mute dlgnote">切り替えると、チャット投稿（候補）とオーバーレイで次のゲームをお知らせします。先取制（10先など）の時は、1回の対戦（10先 1回）で 1 試合と数えます。</p>
+    <div class="dlgbtns">
+      <button type="button" class="btn" id="gameCancel">やめる</button>
+      <button type="submit" class="btn primary">保存</button>
+    </div>
+  </form>
+</dialog>
+<div class="roulette" id="roulette" hidden><div class="rbox"><div class="rtitle">🎲 ゲームルーレット</div><div class="rname" id="rName"></div><div class="rsub" id="rSub"></div></div></div>
+<div class="wintelop" id="winTelop" hidden><div class="wl" id="wlName"></div><div class="ws" id="wlSub"></div></div>
 <div class="toast" id="toast"></div>
 <script src="app.js"></script>
 </body>

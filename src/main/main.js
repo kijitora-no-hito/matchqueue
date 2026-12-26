@@ -29,6 +29,9 @@ function snapshot() {
     preview: engine.preview(),
     end: engine.endInfo(),
     schedule: engine.schedule(),
+    gameLeft: engine.gameLeft(),
+    automated: !!process.env.MATCHQUEUE_SMOKE, // 自動操作（smoke / guide-shots）中は起動時の画面を出さない
+    bonusHint: engine.bonusHint(),
     coopPresets: COOP_PRESETS,
     announceText: engine.announceText(),
     canUndo: engine.undoStack.length > 0,
@@ -125,9 +128,12 @@ function onChatMessage(m) {
 }
 
 function createWindow() {
+  // 使い方動画の撮影（scripts/video.js）では画面に出さず、決まった大きさで描画する
+  const offscreen = !!process.env.MATCHQUEUE_OFFSCREEN;
   win = new BrowserWindow({
     width: 1440,
     height: 900,
+    ...(offscreen ? { show: false, useContentSize: true, width: 1707, height: 960 } : {}),
     minWidth: 1100,
     minHeight: 700,
     backgroundColor: '#0e1014',
@@ -139,6 +145,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       autoplayPolicy: 'no-user-gesture-required', // 投稿候補の通知音を操作なしで鳴らすため
+      ...(offscreen ? { offscreen: true, backgroundThrottling: false } : {}),
     },
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
@@ -201,12 +208,26 @@ const actions = {
     pushToUi();
     return s;
   },
-  newSession: () => {
+  setStreamInfo: (info) => engine.setStreamInfo(info || {}),
+  pickGame: (name) => engine.pickGame(name),
+  nextGame: () => engine.nextGame(),
+  spinGame: () => engine.spinGame(),
+  setBonus: () => engine.setBonus(),
+  clearBonus: () => engine.clearBonus(),
+  newSession: (info) => {
     store.flush('state.json', engine.toJSON());
-    const old = engine.newSession();
+    const old = engine.newSession(info || {});
     const f = store.archiveSession(old);
     poster.clear();
     return { archived: f };
+  },
+  setupStream: (cfg) => {
+    store.flush('state.json', engine.toJSON());
+    const r = engine.setupStream(cfg || {});
+    if (!r.ok) return r;
+    const f = store.archiveSession(r.old);
+    poster.clear();
+    return { ok: true, archived: f };
   },
   exportCsv: async () => {
     const r = await dialog.showSaveDialog(win, {

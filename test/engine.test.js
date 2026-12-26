@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Engine, HOST } = require('../src/main/engine');
+const { Engine, HOST, fmtPts } = require('../src/main/engine');
 
 function chat(e, id, text, extra = {}) {
   return e.handleChat({ channelId: id, name: extra.name || id, text, member: !!extra.member });
@@ -498,4 +498,321 @@ test('CSV にヘッダと試合が出る', () => {
   assert.match(csv, /チームA/);
   assert.match(csv, /"2対2"/);
   assert.match(csv, /"c・d"/);
+});
+
+// ---------- 3対3 以上・大人数 ----------
+test('3対3・4対4: 列の順に人数分ずつチームを組む', () => {
+  const e = new Engine({ settings: { teamSize: 3 } });
+  joinAll(e, ['a', 'b', 'c', 'd', 'e']);
+  assert.equal(e.data.current, null);
+  joinAll(e, ['f']);
+  assert.deepEqual(cur(e), ['a・b・c', 'd・e・f']);
+  const e4 = new Engine({ settings: { teamSize: 4, mode: 'rotation', hostPlay: 'always' } });
+  joinAll(e4, ['a', 'b', 'c', 'd', 'e', 'f', 'g']);
+  assert.deepEqual(cur(e4), ['配信者・a・b・c', 'd・e・f・g']);
+});
+
+test('12対12: 24人そろえば組め、勝ち抜きでは勝利チームが残る', () => {
+  const e = new Engine({ settings: { teamSize: 12, maxQueue: 100 } });
+  const ids = Array.from({ length: 36 }, (_, i) => `p${i}`);
+  joinAll(e, ids.slice(0, 23));
+  assert.equal(e.data.current, null);
+  joinAll(e, ids.slice(23));
+  assert.equal(e.data.current.teams[0].length, 12);
+  assert.equal(e.data.current.teams[1].length, 12);
+  const winners = e.data.current.teams[0].slice();
+  e.result(1);
+  assert.deepEqual(e.data.current.teams[0], winners);
+  assert.equal(e.P(e.data.current.teams[1][0]).name, 'p24');
+});
+
+test('人数は決められた値だけ。大人数にすると最大待機人数も足りるように上がる', () => {
+  const e = new Engine();
+  e.updateSettings({ teamSize: 5 });
+  assert.equal(e.settings.teamSize, 1);
+  e.updateSettings({ teamSize: 10 });
+  assert.equal(e.settings.teamSize, 10);
+  assert.equal(e.settings.maxQueue, 30);
+  e.updateSettings({ teamSize: 12 });
+  assert.equal(e.settings.maxQueue, 36);
+});
+
+test('大人数の告知は 200 文字に収まるよう「ほかN人」に縮める', () => {
+  const e = new Engine({ settings: { teamSize: 12, maxQueue: 100 } });
+  const ids = Array.from({ length: 30 }, (_, i) => `とても長い名前のプレイヤー${i}`);
+  joinAll(e, ids);
+  const t = e.announceText();
+  assert.ok(t.length <= 200, t);
+  assert.match(t, /ほか\d+人/);
+  const e2 = new Engine({ settings: { teamSize: 3 } });
+  joinAll(e2, ['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.match(e2.announceText(), /a・b・c vs d・e・f/);
+});
+
+// ---------- 配信情報 ----------
+test('配信情報（ゲーム名・タイトル・配信者名）を変更できる', () => {
+  const e = new Engine();
+  e.setStreamInfo({ game: '  スプラトゥーン3 \n', title: '参加型 #1', hostName: 'ねこ' });
+  assert.equal(e.data.game, 'スプラトゥーン3');
+  assert.equal(e.data.title, '参加型 #1');
+  assert.equal(e.settings.hostName, 'ねこ');
+  assert.equal(e.P(HOST).name, 'ねこ');
+  assert.deepEqual(e.settings.recentGames, ['スプラトゥーン3']);
+  e.setStreamInfo({ hostName: '   ' });
+  assert.equal(e.settings.hostName, '配信者'); // 空なら既定の名前
+  e.updateSettings({ tpl: { next: '{game} 第{no}試合 {p1} vs {p2}' } });
+  joinAll(e, ['a', 'b']);
+  assert.equal(e.announceText(), 'スプラトゥーン3 第1試合 a vs b');
+});
+
+test('新しい配信：ゲーム名は引き継ぎ（指定すれば変更）、タイトルは空に、最近のゲームに記録', () => {
+  const e = new Engine();
+  e.setStreamInfo({ game: 'A', title: 'T' });
+  joinAll(e, ['a', 'b']);
+  e.newSession();
+  assert.equal(e.data.game, 'A');
+  assert.equal(e.data.title, '');
+  assert.equal(e.data.queue.length, 0);
+  e.newSession({ game: 'B', title: 'T2', hostName: 'ホスト' });
+  assert.equal(e.data.game, 'B');
+  assert.equal(e.data.title, 'T2');
+  assert.equal(e.P(HOST).name, 'ホスト');
+  assert.deepEqual(e.settings.recentGames, ['B', 'A']);
+});
+
+test('古い保存データ（ゲーム名なし）も読める', () => {
+  const e1 = new Engine();
+  const saved = JSON.parse(JSON.stringify(e1.toJSON()));
+  delete saved.data.game; delete saved.data.title; delete saved.settings.recentGames;
+  const e = new Engine(saved);
+  assert.equal(e.data.game, '');
+  assert.deepEqual(e.settings.recentGames, []);
+});
+
+// ---------- 先取制（10先など） ----------
+test('10先: どちらかが 10 本取るまで同じ対戦が続き、取消で 1 本ずつ戻せる', () => {
+  const e = new Engine({ settings: { firstTo: 10 } });
+  const posts = collectPosts(e);
+  joinAll(e, ['a', 'b', 'c']);
+  for (let i = 0; i < 9; i++) e.result(1);
+  for (let i = 0; i < 9; i++) e.result(2);
+  assert.deepEqual(cur(e), ['a', 'b']);
+  assert.deepEqual(e.score(), [9, 9]);
+  assert.equal(e.data.history.length, 0);
+  e.result(2);
+  e.undo();
+  assert.deepEqual(e.score(), [9, 9]);
+  const r = e.result(1);
+  assert.deepEqual(r.score, [10, 9]);
+  const h = e.data.history[0];
+  assert.equal(h.firstTo, 10);
+  assert.deepEqual(h.score, [10, 9]);
+  assert.equal(h.games.length, 19);
+  assert.equal(e.P('yt:a').w, 1); // 勝敗は対戦（10先）単位で数える
+  assert.deepEqual(cur(e), ['a', 'c']); // 勝ち抜き：勝者が残る
+  assert.deepEqual(e.score(), [0, 0]);
+  assert.ok(posts.some((p) => p.kind === 'info' && /a の勝ち！ a 10-9 b（10先）/.test(p.text)));
+});
+
+test('1本勝負（既定）は今までどおり 1 回で決まり、結果のお知らせは出さない', () => {
+  const e = new Engine();
+  const posts = collectPosts(e);
+  joinAll(e, ['a', 'b', 'c']);
+  e.result(1);
+  assert.deepEqual(e.data.history[0].score, [1, 0]);
+  assert.ok(!posts.some((p) => p.kind === 'info'));
+});
+
+test('先取数は 1〜30 に丸める', () => {
+  const e = new Engine();
+  e.updateSettings({ firstTo: 99 });
+  assert.equal(e.settings.firstTo, 30);
+  e.updateSettings({ firstTo: 'x' });
+  assert.equal(e.settings.firstTo, 1);
+});
+
+// ---------- ゲームの候補・切り替え・ルーレット ----------
+test('ゲーム候補：2試合ごとに順番で切り替え、お知らせを出す', () => {
+  const e = new Engine();
+  const posts = collectPosts(e);
+  e.updateSettings({ games: { list: ['スマブラ', ' スト6 ', '', 'スマブラ', '鉄拳8'], every: 2, order: 'order' } });
+  assert.deepEqual(e.settings.games.list, ['スマブラ', 'スト6', '鉄拳8']); // 空行・重複を除く
+  e.pickGame('スマブラ');
+  joinAll(e, ['a', 'b', 'c']);
+  assert.equal(e.gameLeft(), 2);
+  e.result(1);
+  assert.equal(e.data.game, 'スマブラ');
+  assert.equal(e.gameLeft(), 1);
+  const r = e.result(1);
+  assert.equal(r.switched, 'スト6');
+  assert.equal(e.data.game, 'スト6');
+  assert.equal(e.gameLeft(), 2);
+  assert.ok(posts.some((p) => p.kind === 'info' && /スト6/.test(p.text)));
+  assert.equal(e.data.history[0].game, 'スマブラ'); // 履歴にはその試合のゲーム
+  e.undo(); // 取り消すとゲームも戻る
+  assert.equal(e.data.game, 'スマブラ');
+  e.nextGame(); e.nextGame(); e.nextGame();
+  assert.equal(e.data.game, 'スマブラ'); // 最後の次は先頭
+});
+
+test('ルーレット：今のゲーム以外から選び、演出用の情報を残す', () => {
+  const e = new Engine();
+  const posts = collectPosts(e);
+  e.updateSettings({ games: { list: ['A', 'B', 'C'], every: 1, order: 'random' } });
+  e.pickGame('A');
+  e.random = () => 0.99;
+  assert.equal(e.spinGame(), 'C');
+  assert.equal(e.data.roulette.pick, 'C');
+  assert.deepEqual(e.data.roulette.list, ['A', 'B', 'C']);
+  assert.ok(posts.some((p) => /ルーレット.*C/.test(p.text)));
+  e.random = () => 0;
+  joinAll(e, ['a', 'b']);
+  const r = e.result(1); // 1試合ごとにルーレット
+  assert.equal(r.switched, 'A');
+  assert.equal(e.publicState().game, 'A');
+});
+
+test('ゲーム候補が 1 つ以下・手動の時は自動で替わらない', () => {
+  const e = new Engine();
+  e.updateSettings({ games: { list: ['A'], every: 1 } });
+  joinAll(e, ['a', 'b']);
+  e.pickGame('A');
+  e.result(1);
+  assert.equal(e.data.game, 'A');
+  assert.equal(e.gameLeft(), null);
+});
+
+// ---------- 特別ルール ----------
+test('特別ルール：OFF の時は発動しない', () => {
+  const e = new Engine({ settings: { firstTo: 10 } });
+  joinAll(e, ['a', 'b']);
+  for (let i = 0; i < 9; i++) e.result(1);
+  assert.ok(!e.data.current.bonus);
+  assert.equal(e.setBonus(), false);
+  assert.equal(e.bonusHint(), null);
+});
+
+test('特別ルール：点差の付いたマッチポイントで自動発動し、次の 1 本が 3000万点', () => {
+  const e = new Engine({ settings: { firstTo: 10, bonus: { enabled: true } } });
+  const posts = collectPosts(e);
+  joinAll(e, ['a', 'b', 'c']);
+  for (let i = 0; i < 3; i++) e.result(2);
+  for (let i = 0; i < 8; i++) e.result(1);
+  assert.ok(!e.data.current.bonus); // 8-3：まだマッチポイントではない
+  e.result(1); // 9-3
+  assert.equal(e.data.current.bonus, 30000000);
+  assert.equal(e.publicState().bonusText, '特別ルール！次の試合を取った方に3000万ポイント！！');
+  assert.ok(posts.some((p) => p.kind === 'info' && /特別ルール.*3000万ポイント/.test(p.text)));
+  e.result(2); // 負けていた側が取って大逆転
+  const h = e.data.history[0];
+  assert.equal(h.winSide, 1);
+  assert.deepEqual(h.score, [9, 30000003]);
+  assert.equal(h.pts[12], 30000000);
+  assert.equal(e.data.current.bonus, undefined); // 次の対戦はふつう
+});
+
+test('特別ルール：取りやめると同じ対戦では自動で出直さない。手動ボタンでは出せる', () => {
+  const e = new Engine({ settings: { firstTo: 3, bonus: { enabled: true, gap: 2 } } });
+  joinAll(e, ['a', 'b']);
+  e.result(1); e.result(1); // 2-0
+  assert.ok(e.data.current.bonus);
+  e.clearBonus();
+  assert.equal(e.data.current.bonus, null);
+  assert.equal(e.bonusHint(), null);
+  assert.equal(e.setBonus(), 30000000);
+  e.updateSettings({ bonus: { enabled: false } }); // OFF にしたら仕込み中のものも消える
+  assert.equal(e.data.current.bonus, null);
+});
+
+test('特別ルール：点差が足りなければ自動発動しない', () => {
+  const e = new Engine({ settings: { firstTo: 3, bonus: { enabled: true, gap: 2 } } });
+  joinAll(e, ['a', 'b']);
+  e.result(1); e.result(2); e.result(1); // 2-1
+  assert.ok(!e.data.current.bonus);
+});
+
+test('ポイントの表示は万単位', () => {
+  assert.equal(fmtPts(9), '9');
+  assert.equal(fmtPts(30000000), '3000万');
+  assert.equal(fmtPts(30000003), '3000万3');
+});
+
+test('先取制で決着したら「勝者」テロップ用の情報を残す（1本勝負では出さない）', () => {
+  const e = new Engine({ settings: { firstTo: 2 } });
+  joinAll(e, ['a', 'b', 'c']);
+  e.result(2);
+  assert.equal(e.data.lastWin, null);
+  e.result(2);
+  const w = e.publicState().lastWin;
+  assert.equal(w.name, 'b');
+  assert.equal(w.side, 1);
+  assert.deepEqual(w.score, ['0', '2']);
+  assert.equal(w.firstTo, 2);
+  const id = w.id;
+  e.updateSettings({ firstTo: 1 });
+  e.result(1);
+  assert.equal(e.data.lastWin.id, id);
+});
+
+test('オーバーレイの部分ごとの大きさは 0.3〜3 倍に収め、元に戻せる', () => {
+  const e = new Engine();
+  e.updateSettings({ overlay: { parts: { round: 5, card: 'x', games: 0.5, evil: 2 } } });
+  assert.deepEqual(e.settings.overlay.parts, { round: 3, card: 1, games: 0.5, bonus: 1 });
+  e.resetOverlay('parts');
+  assert.deepEqual(e.settings.overlay.parts, { round: 1, card: 1, games: 1, bonus: 1 });
+});
+
+// ---------- 起動時のセットアップ ----------
+test('セットアップ：指定したプレイヤー 2 人で 10先。終わっても同じ 2 人で次の対戦、チャット参加は受け付けない', () => {
+  const e = new Engine();
+  joinAll(e, ['x', 'y', 'z']); // 前の配信の参加者
+  const r = e.setupStream({ genre: 'versus', entry: 'fixed', game: 'スト6', firstTo: 10, players: [{ name: 'きじとら', host: true }, { name: 'すみ', id: 'sumi' }] });
+  assert.equal(r.ok, true);
+  assert.equal(e.data.entry, 'fixed');
+  assert.equal(e.data.game, 'スト6');
+  assert.equal(e.settings.firstTo, 10);
+  assert.equal(e.settings.accepting, false);
+  assert.equal(e.settings.hostName, 'きじとら');
+  assert.deepEqual(cur(e), ['きじとら', 'すみ']);
+  assert.equal(e.data.current.teams[0][0], HOST);
+  for (let i = 0; i < 10; i++) e.result(2);
+  assert.equal(e.data.history[0].winSide, 1);
+  assert.deepEqual(cur(e), ['きじとら', 'すみ']); // 同じ 2 人で再戦
+  assert.equal(e.data.current.no, 2);
+  chat(e, 'v', '!参加 VID');
+  assert.ok(!e.data.queue.includes('yt:v') && !e.P('yt:v'));
+});
+
+test('セットアップ：指定したプレイヤーは ID なしでもよい。名前がなければエラー', () => {
+  const e = new Engine();
+  assert.equal(e.setupStream({ genre: 'versus', entry: 'fixed', players: [{ name: 'A' }, { name: '' }] }).ok, false);
+  assert.equal(e.setupStream({ genre: 'versus', entry: 'fixed', players: [{ name: 'A', host: true }, { name: 'B', host: true }] }).ok, false);
+  const r = e.setupStream({ genre: 'versus', entry: 'fixed', firstTo: 3, players: [{ name: 'A' }, { name: 'B' }] });
+  assert.equal(r.ok, true);
+  assert.deepEqual(cur(e), ['A', 'B']);
+  assert.equal(e.settings.hostPlay, 'off');
+});
+
+test('セットアップ：途中参加型・協力プレイ', () => {
+  const e = new Engine();
+  e.setupStream({ genre: 'versus', entry: 'open', game: 'スマブラ', teamSize: 2, mode: 'winner', firstTo: 1, hostName: '配信者X' });
+  assert.equal(e.settings.accepting, true);
+  assert.equal(e.settings.teamSize, 2);
+  assert.equal(e.data.entry, 'open');
+  assert.equal(e.P(HOST).name, '配信者X');
+  e.setupStream({ genre: 'edf', game: '地球防衛軍6', partySize: 4 });
+  assert.equal(e.settings.format, 'coop');
+  assert.equal(e.settings.coop.preset, 'edf');
+  assert.equal(e.settings.coop.partySize, 4);
+  assert.ok(e.data.party);
+});
+
+test('セットアップ：協力プレイの後でも第1試合から数え、途中の告知は出さず最後に 1 回だけ告知する', () => {
+  const e = new Engine({ settings: { format: 'coop' } });
+  const posts = collectPosts(e);
+  e.setupStream({ genre: 'versus', entry: 'fixed', firstTo: 10, players: [{ name: 'A' }, { name: 'B' }] });
+  assert.equal(e.data.current.no, 1);
+  const ann = posts.filter((p) => p.kind === 'announce');
+  assert.equal(ann.length, 1);
+  assert.equal(ann[0].text, '【第1試合】A vs B 準備お願いします！');
 });

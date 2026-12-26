@@ -54,6 +54,34 @@ YouTube でのゲーム配信中に行う「視聴者参加型ルームマッチ
 - 2026-09-28 オーナーが β2 を動作確認 → **v0.3.0 を正式版**として公開（レイアウト調整・配信終了予告）
   - **YouTube Data API 連携（Google Cloud・チャット自動投稿）は β・動作未確認** の扱い（オーナー指示）。README の機能一覧・表、docs/youtube-setup.md、アプリの設定画面・告知パネルに「β」を表示している。実配信で確認できたら外す
   - オーナーの D ドライブが空き容量ほぼ 0 になることがある。ビルドは `--config.directories.output=<C: の作業フォルダ>` で C に出力すると安全
+- 2026-11-29 「新しい配信を始める」をヘッダーの目立つボタンに（旧：対戦履歴画面の奥）。ダイアログでゲーム名・配信タイトル・配信者の名前を入力
+  - ゲーム名・タイトルは配信回ごとに `data.game` / `data.title`（アーカイブにも残る）。ヘッダーの 🎮 部分で途中変更（`setStreamInfo`）
+  - 新しい配信ではゲーム名を引き継ぎ、タイトルは空に。使ったゲーム名は `settings.recentGames`（入力候補）
+  - 配信者の名前は設定画面の先頭「配信者・この配信」にも移動（旧：対戦形式画面のルール欄）。テンプレート変数 `{game}` `{host}` を追加
+- 2026-11-29 対戦の人数に 3対3・4対4・10対10・12対12（ボーダーブレイクモード）を追加（`TEAM_SIZES`）
+  - 5人以上は進行画面を 1 人 1 行、オーバーレイを 2 列表示。告知文が 200 文字を超える時は「ほかN人」に縮める
+  - 人数を変えた時、`maxQueue` が人数×3 未満なら自動で引き上げ
+- 2026-12-20 先取制（10先など）を追加：`settings.firstTo`（1〜30、既定 1 = 1本勝負）
+  - `current.games`（各試合の勝った側 0/1）に 1 本ずつ記録し、先取数に達したら対戦終了。履歴に `firstTo` / `score` / `games` を保存。取り消しは 1 本ずつ
+  - 先取制の決着時は `tpl.seriesEnd` を `info` で投稿。勝敗・連勝は対戦（シリーズ）単位
+  - 「試合結果のリストを残す」要望 → 進行画面の対戦カード下に「直前の結果」（スコア＋各試合の結果）を次の対戦中も表示。オーバーレイにもスコアと各試合を表示
+- 2026-12-20 ゲーム候補の切り替え・ルーレット：`settings.games = { list, every, order }`（every = 何試合ごと、0 = 手動。order: order 順番 / random ルーレット）
+  - 対戦（先取制は 1 シリーズ）・協力プレイが終わるたび `data.gameCount` を数え、規定数で切り替え（`_countGame()`）。切り替えは `info` 投稿（`tpl.gameSwitch` / `gameRoulette`）
+  - ルーレットは `data.roulette = { id, list, pick }`。画面とオーバーレイは id が変わったら演出（起動直後の値では回さない）。履歴の各試合に `game` を記録
+- 2026-12-20 先取制の特別ルール「次の試合を取った方に3000万ポイント！！」（オーナー要望の盛り上げ演出）：`settings.bonus = { enabled, auto, points, gap, text }`（既定 OFF）
+  - ON なら点差 gap 以上のマッチポイントで自動発動（1 対戦 1 回、`current.bonusUsed`）。その 1 本は `current.pts[i] = points` 点として本当に加算（スコアは `score()` で重み付き合計）
+  - 先取制で決着したら「勝者〇〇！！」テロップ（`data.lastWin` の id が変わったらオーバーレイ中央に 6 秒・進行画面に 4 秒。1本勝負では出さない）
+  - オーバーレイ・進行画面にギラギラ文字（`publicState().bonusText`）。ポイントは万単位表示（`fmtPts`：30000000 → 3000万）
+- 2026-12-26 オーバーレイ：結果が増えると下端基準の枠が伸びて対戦カードが上下動する → 先取制は最初から `firstTo*2-1` 本分の空き枠を出す
+  - 「現在の対戦」の中の部分ごとの大きさ `settings.overlay.parts = { round, card, games, bonus }`（CSS の zoom。配置パネルで要素 = 現在の対戦の時にスライダー）
+  - smoke は OBS と同じ非編集の `/overlay` を `offscreen: true` のウィンドウで撮る（`show:false` の通常ウィンドウは capturePage が古い画面のまま）
+- 2026-12-26 起動時のセットアップ画面（オーナー要望：はじめるまでの導線を簡単に）。`settings.startupWizard`（既定 ON、画面のチェックで OFF）
+  - 「現在の設定のまま続ける」/「新たに配信をセットアップする」→ ジャンル（対戦 / ソウル系 / 地球防衛軍）→ 対戦なら「途中参加型」/「指定したプレイヤー」→ 詳細 → 「配信レイアウトの設定をしますか？」（しない時は後で変更できる旨を表示）
+  - ヘッダーの「新しい配信を始める」もこの画面（ジャンル選択から）。旧ダイアログは「配信情報の変更」だけに使う
+  - `Engine.setupStream(cfg)`：新しい配信回にして形式を一括設定。途中の告知は止め、試合番号は 1 から。`data.entry = 'open' | 'fixed'`
+  - 指定したプレイヤー（基本 2 人固定の 10先）＝ 1対1・ローテーション・受付締切。決着後は同じ 2 人で次の対戦。ID 任意。配信者が出る時は `hostPlay: 'queue'`。告知から「次は〜さん」を省く
+  - 自動操作（smoke / guide-shots）中は起動時に出さない（`snapshot().automated`）
+- `npm run smoke` のスクリーンショットが古い画面になることがある → 撮影前に `webContents.invalidate()`、`capturePage(undefined, { stayHidden: true })`
 
 ## 公開・リリース手順
 
@@ -76,6 +104,8 @@ YouTube でのゲーム配信中に行う「視聴者参加型ルームマッチ
 - `npm test` — ユニットテスト（node:test、`test/*.test.js`）
 - `npm run smoke` — 一時データで自動操作し `.smoke/` に各画面のスクリーンショットを保存（UI 変更後の確認用）
 - `npm run guide-shots` — 使い方ガイド（`docs/guide.md`）用のスクリーンショットを `docs/images/guide/` に撮り直す（`scripts/guide-shots.js`）。UI を変えたら実行
+- `npm run video` — 使い方動画を `video/MatchQueue-使い方.mp4` に撮る（`scripts/video.js`。ffmpeg が必要。アプリは画面外に 1707×960 で描画、
+  ダミーのゲーム画面 `scripts/video/stream.html` にオーバーレイを重ね、字幕と合成。疑似カーソルは popover で `<dialog>` より手前に出す）
 - `npm run dist` — Windows インストーラ生成（`dist/MatchQueue Setup x.y.z.exe`）
 
 ## 構成
@@ -98,7 +128,7 @@ YouTube でのゲーム配信中に行う「視聴者参加型ルームマッチ
 
 - 依存はビルド用の electron / electron-builder のみ。ランタイム依存を増やさない方針。
 - プレイヤーのキーは `yt:<channelId>` / `manual:<n>` / `host`（配信者）。
-- 試合は `current.teams = [[key...], [key...]]`。連勝は `champ`（チームのキーをソートして `+` 連結した teamId）で管理。
+- 試合は `current.teams = [[key...], [key...]]`（1チーム 1〜4・10・12 人）。連勝は `champ`（チームのキーをソートして `+` 連結した teamId）で管理。
 - 協力プレイは `data.party = { no, guests, stays, dead, reserved, target }`（配信者は暗黙で常に参加）。対戦の `current` とは排他。
   `reserved` = 死亡で空いたが次のプレイまで補充しない枠数。履歴は `type: 'coop'` で対戦と同じ `history` に入る。
 - `npm run smoke` はポート 17899 を使う（本番起動中の 17800 と衝突しないように）。

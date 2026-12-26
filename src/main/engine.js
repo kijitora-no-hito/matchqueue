@@ -9,6 +9,10 @@ const { EventEmitter } = require('node:events');
 
 const HOST = 'host';
 
+// 対戦の人数（1チームあたり）。10・12 はボーダーブレイクなど大人数のチーム戦向け
+const TEAM_SIZES = [1, 2, 3, 4, 10, 12];
+const ANNOUNCE_MAX = 200; // YouTube チャットの文字数上限（poster.js と同じ）
+
 const MODES = {
   winner: '勝ち抜き',
   rotation: 'ローテーション',
@@ -39,12 +43,21 @@ const DEFAULT_SETTINGS = {
   teamSize: 1,
   hostPlay: 'off',
   maxStreak: 3,
+  firstTo: 1, // 先取数（1 = 1本勝負、10 = 10本先取の「10先」）
+  // 先取制の特別ルール（盛り上げ用）：次の 1 本だけ points 点。enabled = false なら一切出さない
+  // auto: マッチポイントで点差が gap 以上になったら自動で発動。text はオーバーレイ・画面に出す文字
+  bonus: { enabled: false, auto: true, points: 30000000, gap: 2, text: '特別ルール！次の試合を取った方に{points}ポイント！！' },
   rejoin: true,
   accepting: true,
   autoPost: true,
   maxQueue: 30,
   memberPriority: false,
   hostName: '配信者',
+  recentGames: [], // 最近の配信で使ったゲーム名（新しい配信の入力候補）
+  startupWizard: true, // 起動時に「続ける／新たにセットアップ」の画面を出す
+  // 使うゲームの候補と切り替え。every = 何試合（協力はプレイ）ごとに替えるか（0 = 手動）
+  // order: 'order' 候補の順番どおり | 'random' ルーレット（今のゲーム以外からランダム）
+  games: { list: [], every: 0, order: 'order' },
   gameIdMaxLength: 32,
   gameIdPattern: '',
   commands: {
@@ -66,6 +79,8 @@ const DEFAULT_SETTINGS = {
       match: { x: 960, y: 1030, scale: 1 },
       notices: { x: 40, y: 150, scale: 1 },
     },
+    // 「現在の対戦」の中の各部分の大きさ（倍率）。round = MATCH・先取の帯、card = 対戦カード、games = 結果の一覧、bonus = 特別ルールの文字
+    parts: { round: 1, card: 1, games: 1, bonus: 1 },
     // 見た目。font が空なら標準フォント
     style: {
       font: '',
@@ -96,6 +111,10 @@ const DEFAULT_SETTINGS = {
     idChanged: '@{name} さん IDを {id} に変更しました',
     endNotice: '【お知らせ】本日はあと{n}{unit}で終了します！ 最後は第{last}{unit}です。参加受付は締め切りました',
     endDone: '【お知らせ】本日の{unit}はすべて終了しました！ ご参加ありがとうございました',
+    seriesEnd: '【第{no}試合 結果】{win} の勝ち！ {p1} {score} {p2}（{rule}）',
+    gameSwitch: '【ゲーム変更】ここからは「{game}」です！',
+    gameRoulette: '【ルーレット】次のゲームは「{game}」に決定！',
+    bonus: '【特別ルール】次の試合を取った方に{points}ポイント！！ 現在 {p1} {score} {p2}',
   },
 };
 
@@ -122,10 +141,25 @@ function normalize(text) {
 
 function nowIso() { return new Date().toISOString(); }
 
-function freshData(hostName) {
+// 配信情報の文字列を整える（改行・制御文字を除き、長さを制限）
+function cleanText(v, max) {
+  return String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+// 30000000 → "3000万"、30000012 → "3000万12"
+function fmtPts(n) {
+  n = Math.round(Number(n) || 0);
+  if (n < 10000) return String(n);
+  const man = Math.floor(n / 10000), rest = n % 10000;
+  return `${man}万${rest || ''}`;
+}
+
+function freshData(hostName, info = {}) {
   return {
     sessionId: new Date().toISOString().replace(/[-:]/g, '').slice(0, 15),
     startedAt: nowIso(),
+    game: cleanText(info.game, 60), // この配信のゲーム名
+    title: cleanText(info.title, 100), // 配信タイトル・メモ（任意）
     seq: 0,
     players: {
       [HOST]: { key: HOST, name: hostName, gameId: '', member: false, w: 0, l: 0, joinedAt: nowIso(), state: 'active', leaveAfter: false },
@@ -139,6 +173,10 @@ function freshData(hostName) {
     history: [],
     endAt: null, // 配信終了予告：この番号の試合・プレイで終わり（null なら予告なし）
     endPrevAccepting: null, // 予告前の参加受付の状態（取り消した時に戻す）
+    gameCount: 0, // 今のゲームで終えた試合・プレイ数（ゲーム候補の自動切り替え用）
+    roulette: null, // 直近のルーレット { id, list, pick }（オーバーレイ・画面の演出用）
+    entry: 'open', // 参加のしかた：open 途中参加型（チャットで受付） | fixed 指定したプレイヤー
+    lastWin: null, // 先取制の直近の決着 { id, name, score, firstTo, bonus }（「勝者〇〇！！」テロップ用）
   };
 }
 
@@ -156,7 +194,13 @@ function migrate(settings, data) {
     if (h.mode === 'host') h.mode = 'rotation';
   }
   if (data.party === undefined) data.party = null;
+  if (data.current && !Array.isArray(data.current.games)) data.current.games = [];
   if (data.endAt === undefined) { data.endAt = null; data.endPrevAccepting = null; }
+  if (data.game === undefined) { data.game = ''; data.title = ''; }
+  if (!Array.isArray(settings.recentGames)) settings.recentGames = [];
+  if (data.gameCount === undefined) { data.gameCount = 0; data.roulette = null; }
+  if (data.lastWin === undefined) data.lastWin = null;
+  if (data.entry === undefined) data.entry = 'open';
 }
 
 class Engine extends EventEmitter {
@@ -255,18 +299,32 @@ class Engine extends EventEmitter {
         target: party.target ? `${party.target} ／ ` : '',
         members: party.guests.map((k) => this.P(k).name).join('・'),
         next: this.data.queue[0] ? this.P(this.data.queue[0]).name : '（募集中）',
+        game: this.data.game,
+        host: this.settings.hostName,
       });
     }
     const c = this.data.current;
     if (!c) return '';
     const n = this.settings.teamSize;
     const q = this.data.queue.slice(0, n).map((k) => this.P(k).name);
-    return fill(this.settings.tpl.next, {
-      no: c.no,
-      p1: this.teamName(c.teams[0]),
-      p2: this.teamName(c.teams[1]),
-      next: q.length ? q.join('・') : '（募集中）',
-    });
+    // 大人数で 200 文字に収まらない時は「先頭の数人 ほかN人」に縮める
+    const short = (names, keep) => (names.length > keep ? `${names.slice(0, keep).join('・')} ほか${names.length - keep}人` : names.join('・'));
+    let text = '';
+    for (const keep of [Infinity, 4, 2, 1]) {
+      // 指定した 2 人の対戦では「次は ○○ さん」は出さない
+      const tpl = this.data.entry === 'fixed' ? this.settings.tpl.next.replace(/[\s　]*次は[\s　]*\{next\}[\s　]*さん/, '') : this.settings.tpl.next;
+      text = fill(tpl, {
+        no: c.no,
+        p1: short(c.teams[0].map((k) => this.P(k).name), keep),
+        p2: short(c.teams[1].map((k) => this.P(k).name), keep),
+        next: q.length ? short(q, keep) : '（募集中）',
+        rule: this.ruleName(),
+        game: this.data.game,
+        host: this.settings.hostName,
+      });
+      if (text.length <= ANNOUNCE_MAX) break;
+    }
+    return text;
   }
 
   // ---------- 内部 ----------
@@ -274,7 +332,7 @@ class Engine extends EventEmitter {
 
   _snapshot() {
     const d = this.data;
-    this.undoStack.push(JSON.stringify({ players: d.players, queue: d.queue, current: d.current, party: d.party, champ: d.champ, streak: d.streak, matchNo: d.matchNo, history: d.history }));
+    this.undoStack.push(JSON.stringify({ players: d.players, queue: d.queue, current: d.current, party: d.party, champ: d.champ, streak: d.streak, matchNo: d.matchNo, history: d.history, game: d.game, gameCount: d.gameCount }));
     if (this.undoStack.length > 30) this.undoStack.shift();
   }
 
@@ -352,7 +410,7 @@ class Engine extends EventEmitter {
       teamB = this._fill(needHost ? [HOST] : []);
     }
     d.matchNo++;
-    d.current = { teams: [teamA, teamB], no: d.matchNo, startedAt: nowIso() };
+    d.current = { teams: [teamA, teamB], no: d.matchNo, startedAt: nowIso(), games: [] }; // games: 先取制の各試合の勝者（0 = 左, 1 = 右）
     if (s.autoPost) this.emit('post', { kind: 'announce', text: this.announceText() });
     return true;
   }
@@ -515,13 +573,81 @@ class Engine extends EventEmitter {
   }
 
   // ---------- 対戦進行 ----------
+  // 先取制（10先など）の今のスコア [左, 右]
+  // 特別ルールの 1 本は cur.pts[i] 点（ふつうは 1 点）
+  score(cur = this.data.current) {
+    const g = (cur && cur.games) || [];
+    const pts = (cur && cur.pts) || [];
+    const sc = [0, 0];
+    g.forEach((x, i) => { sc[x] += pts[i] || 1; });
+    return sc;
+  }
+
+  // 特別ルール「次の 1 本を取った方に N ポイント」を仕込む（先取制の対戦中のみ）
+  setBonus() {
+    const d = this.data, s = this.settings;
+    if (!d.current || s.firstTo < 2 || !s.bonus.enabled) return false;
+    this._snapshot();
+    this._applyBonus();
+    this._changed();
+    return d.current.bonus;
+  }
+
+  bonusText() { return fill(this.settings.bonus.text, { points: fmtPts(this.settings.bonus.points) }); }
+
+  _applyBonus() {
+    const d = this.data, s = this.settings;
+    const n = s.bonus.points;
+    d.current.bonus = n;
+    d.current.bonusUsed = true; // 1 回の対戦で 1 度だけ
+    const sc = this.score();
+    this.emit('post', { kind: 'info', text: fill(s.tpl.bonus, {
+      points: fmtPts(n), p1: this.teamName(d.current.teams[0]), p2: this.teamName(d.current.teams[1]),
+      score: `${sc[0]}-${sc[1]}`, no: d.current.no, game: d.game, host: s.hostName,
+    }) });
+  }
+
+  clearBonus() {
+    if (!this.data.current || !this.data.current.bonus) return false;
+    this._snapshot();
+    this.data.current.bonus = null;
+    this._changed();
+    return true;
+  }
+
+  // マッチポイントで点差が付いているか（特別ルールを勧める目安）
+  bonusHint() {
+    const c = this.data.current, s = this.settings;
+    if (!c || s.firstTo < 2 || c.bonus || c.bonusUsed || !s.bonus.enabled) return null;
+    const sc = this.score();
+    const lead = sc[0] >= sc[1] ? 0 : 1;
+    if (sc[lead] !== s.firstTo - 1 || sc[lead] - sc[1 - lead] < s.bonus.gap) return null;
+    return { lead, gap: sc[lead] - sc[1 - lead] };
+  }
+
+  ruleName(n = this.settings.firstTo) { return n > 1 ? `${n}先` : '1本勝負'; }
+
   // side: 1 = 左チームの勝ち, 2 = 右チームの勝ち
+  // 先取制では 1 本ごとに呼ぶ。どちらかが先取数に達したら対戦が終わり次の対戦を組む
   result(side) {
     const d = this.data, s = this.settings;
     if (!d.current || (side !== 1 && side !== 2)) return false;
     this._snapshot();
     const { teams, no, startedAt } = d.current;
     const idx = side - 1;
+    const games = (d.current.games = d.current.games || []);
+    const pts = (d.current.pts = d.current.pts || []);
+    games.push(idx);
+    pts[games.length - 1] = d.current.bonus || 1;
+    d.current.bonus = null;
+    const sc = this.score();
+    const firstTo = s.firstTo;
+    if (sc[idx] < firstTo) { // まだ先取数に届いていない：対戦は続く
+      // 特別ルール：点差の付いたマッチポイントで自動発動
+      if (s.bonus.auto && this.bonusHint()) this._applyBonus();
+      this._changed();
+      return { game: games.length, score: sc, continued: true };
+    }
     const win = teams[idx];
     const lose = teams[1 - idx];
     win.forEach((k) => this.P(k).w++);
@@ -532,7 +658,17 @@ class Engine extends EventEmitter {
       names: teams.map((t) => t.map((k) => this.P(k).name)),
       ids: teams.map((t) => t.map((k) => this.P(k).gameId || '')),
       winSide: idx,
+      firstTo, score: sc, games: games.slice(),
+      pts: pts.some((p) => p > 1) ? pts.slice() : undefined,
+      game: d.game,
     });
+    if (firstTo > 1) {
+      d.lastWin = { id: Date.now(), no, name: this.teamName(win), side: idx, score: sc.map(fmtPts), firstTo, bonus: pts[games.length - 1] > 1 };
+      this.emit('post', { kind: 'info', text: fill(s.tpl.seriesEnd, {
+        no, win: this.teamName(win), p1: this.teamName(teams[0]), p2: this.teamName(teams[1]),
+        score: `${fmtPts(sc[0])}-${fmtPts(sc[1])}`, rule: this.ruleName(firstTo), game: d.game, host: s.hostName,
+      }) });
+    }
     const wid = this.teamId(win);
     if (wid === d.champ) d.streak++;
     else { d.champ = wid; d.streak = 1; }
@@ -554,18 +690,19 @@ class Engine extends EventEmitter {
       teams.flat().forEach((k) => this._requeue(k));
       d.champ = null; d.streak = 0;
     }
+    const switched = this._countGame();
     this._buildMatch(stay);
     const finished = !d.current && d.endAt != null && d.matchNo >= d.endAt;
     if (finished) this._emitEndDone();
     this._changed();
-    return { streakOut, finished };
+    return { streakOut, finished, score: sc, switched };
   }
 
   // ---------- 配信終了予告 ----------
   _unit() { return this._isCoop() ? 'プレイ' : '試合'; }
 
   _emitEndDone() {
-    this.emit('post', { kind: 'info', text: fill(this.settings.tpl.endDone, { unit: this._unit() }) });
+    this.emit('post', { kind: 'info', text: fill(this.settings.tpl.endDone, { unit: this._unit(), game: this.data.game, host: this.settings.hostName }) });
   }
 
   // 今の試合・プレイの番号と、進行中かどうか
@@ -584,7 +721,7 @@ class Engine extends EventEmitter {
     if (d.endAt == null) d.endPrevAccepting = s.accepting;
     d.endAt = (active ? no - 1 : d.matchNo) + n;
     s.accepting = false;
-    this.emit('post', { kind: 'info', text: fill(s.tpl.endNotice, { n, last: d.endAt, unit: this._unit() }) });
+    this.emit('post', { kind: 'info', text: fill(s.tpl.endNotice, { n, last: d.endAt, unit: this._unit(), game: d.game, host: s.hostName }) });
     this._tryStart();
     this._changed();
     return this.endInfo();
@@ -720,6 +857,7 @@ class Engine extends EventEmitter {
       names: members.map((k) => this.P(k).name),
       ids: members.map((k) => this.P(k).gameId || ''),
       deaths: party.dead.map((k) => this.P(k).name),
+      game: d.game,
     });
     // 規定プレイ数に達したゲスト・離脱予定のゲストは列の最後尾へ
     const staying = [];
@@ -732,6 +870,7 @@ class Engine extends EventEmitter {
     }
     d.party = null;
     leaving.forEach((k) => this._requeue(k));
+    const switched = this._countGame();
     if (this._pastEnd(d.matchNo + 1)) {
       // 終了予告のプレイ数に達した：残っていたゲストも列に戻して終わり
       staying.forEach((k) => this._requeue(k));
@@ -743,7 +882,7 @@ class Engine extends EventEmitter {
     const added = this._fillParty({ announce: false });
     if (s.autoPost && (added.length || staying.length)) this.emit('post', { kind: 'announce', text: this.announceText() });
     this._changed();
-    return { result, left: leaving.length };
+    return { result, left: leaving.length, switched };
   }
 
   // ゲストが死亡 → そのゲストはこのプレイから抜けて列の最後尾へ
@@ -893,6 +1032,7 @@ class Engine extends EventEmitter {
     const prevHostPlay = this.settings.hostPlay;
     const prevFormat = this.settings.format;
     const prevPreset = this.settings.coop.preset;
+    const prevTeamSize = this.settings.teamSize;
     mergeDeep(this.settings, patch);
     const s = this.settings;
     const d = this.data;
@@ -903,10 +1043,21 @@ class Engine extends EventEmitter {
     // ゲームを切り替えたら人数もそのゲームの既定値に（人数を同時に指定した場合を除く）
     if (prevPreset !== s.coop.preset && !(patch.coop && patch.coop.partySize)) s.coop.partySize = COOP_PRESETS[s.coop.preset].partySize;
     s.coop.partySize = Math.min(4, Math.max(2, Number(s.coop.partySize) || 3));
-    s.teamSize = s.teamSize === 2 ? 2 : 1;
+    s.firstTo = Math.min(30, Math.max(1, Math.round(Number(s.firstTo)) || 1));
+    s.teamSize = TEAM_SIZES.includes(Number(s.teamSize)) ? Number(s.teamSize) : 1;
+    // 大人数にしたら最大待機人数も足りるように（両チーム分＋次の 1 チーム分）
+    if (prevTeamSize !== s.teamSize && s.maxQueue < s.teamSize * 3) s.maxQueue = s.teamSize * 3;
     if (s.maxStreak < 1) s.maxStreak = 1;
     this._sanitizeOverlay();
+    s.hostName = cleanText(s.hostName, 30) || DEFAULT_SETTINGS.hostName;
     this.P(HOST).name = s.hostName;
+    this._sanitizeGames();
+    const b = s.bonus;
+    b.enabled = !!b.enabled; b.auto = b.auto !== false;
+    b.points = Math.min(9999999999, Math.max(2, Math.round(Number(b.points)) || DEFAULT_SETTINGS.bonus.points));
+    b.gap = Math.min(30, Math.max(1, Math.round(Number(b.gap)) || 2));
+    b.text = cleanText(b.text, 60) || DEFAULT_SETTINGS.bonus.text;
+    if (!b.enabled && d.current && d.current.bonus) d.current.bonus = null;
 
     if (prevFormat !== s.format) {
       if (s.format === 'coop') {
@@ -930,6 +1081,14 @@ class Engine extends EventEmitter {
     return s;
   }
 
+  _sanitizeGames() {
+    const g = (this.settings.games = Object.assign(clone(DEFAULT_SETTINGS.games), this.settings.games));
+    const raw = Array.isArray(g.list) ? g.list : String(g.list || '').split(/\r?\n/);
+    g.list = [...new Set(raw.map((x) => cleanText(x, 60)).filter(Boolean))].slice(0, 30);
+    g.every = Math.min(99, Math.max(0, Math.round(Number(g.every)) || 0));
+    if (g.order !== 'random') g.order = 'order';
+  }
+
   // オーバーレイの配置・見た目の値を安全な範囲に収める
   _sanitizeOverlay() {
     const o = this.settings.overlay;
@@ -940,6 +1099,9 @@ class Engine extends EventEmitter {
       l.y = Math.round(clamp(l.y, -200, 1280, def.y));
       l.scale = Math.round(clamp(l.scale, 0.3, 3, 1) * 100) / 100;
     }
+    const parts = Object.assign(clone(DEFAULT_SETTINGS.overlay.parts), o.parts);
+    o.parts = {};
+    for (const k of Object.keys(DEFAULT_SETTINGS.overlay.parts)) o.parts[k] = Math.round(clamp(parts[k], 0.3, 3, 1) * 100) / 100;
     const st = o.style;
     const hex = (v, def) => (/^#[0-9a-f]{6}$/i.test(String(v)) ? String(v) : def);
     for (const k of ['accent', 'p1', 'p2', 'text', 'panel']) st[k] = hex(st[k], DEFAULT_SETTINGS.overlay.style[k]);
@@ -961,11 +1123,151 @@ class Engine extends EventEmitter {
     return true;
   }
 
+  // ---------- ゲーム候補の切り替え・ルーレット ----------
+  // 対戦・プレイが 1 つ終わるごとに呼ぶ。規定数に達したら次のゲームへ。切り替えたらゲーム名を返す
+  _countGame() {
+    const g = this.settings.games;
+    this.data.gameCount = (this.data.gameCount || 0) + 1;
+    if (!(g.every > 0) || g.list.length < 2 || this.data.gameCount < g.every) return null;
+    if (this._pastEnd(this.data.matchNo + 1)) return null; // 終了予告で次がないなら替えない
+    return g.order === 'random' ? this.spinGame() : this.nextGame();
+  }
+
+  // 次に替わるまでの残り数（自動切り替えしない時は null）
+  gameLeft() {
+    const g = this.settings.games;
+    if (!(g.every > 0) || g.list.length < 2) return null;
+    return Math.max(1, g.every - (this.data.gameCount || 0));
+  }
+
+  // 候補から 1 つ選んでゲームを替える（how: 'pick' 手動 | 'next' 順番 | 'roulette'）
+  _switchGame(name, how = 'pick') {
+    const d = this.data;
+    const prev = d.game;
+    this._applyStreamInfo(d, { game: name });
+    d.gameCount = 0;
+    if (how === 'roulette') {
+      d.roulette = { id: Date.now(), list: this.settings.games.list.slice(), pick: d.game, prev };
+    }
+    if (how === 'roulette' || d.game !== prev) {
+      const tpl = how === 'roulette' ? this.settings.tpl.gameRoulette : this.settings.tpl.gameSwitch;
+      this.emit('post', { kind: 'info', text: fill(tpl, { game: d.game, prev, host: this.settings.hostName }) });
+    }
+    this._changed();
+    return d.game;
+  }
+
+  pickGame(name) {
+    const n = cleanText(name, 60);
+    if (!n) return false;
+    return this._switchGame(n, 'pick');
+  }
+
+  // 候補の順番で次のゲームへ（今のゲームが候補にない時は先頭）
+  nextGame() {
+    const list = this.settings.games.list;
+    if (!list.length) return false;
+    const i = list.indexOf(this.data.game);
+    return this._switchGame(list[(i + 1) % list.length], 'next');
+  }
+
+  // ルーレット：候補からランダムに選ぶ（候補が 2 つ以上なら今のゲームは除く）
+  spinGame() {
+    const list = this.settings.games.list;
+    if (!list.length) return false;
+    const pool = list.length > 1 ? list.filter((g) => g !== this.data.game) : list;
+    const pick = pool[Math.floor(this.random() * pool.length) % pool.length];
+    return this._switchGame(pick, 'roulette');
+  }
+
+  random() { return Math.random(); }
+
+  // 配信情報（ゲーム名・タイトル・配信者の名前）を変える。info の項目のうち指定したものだけ
+  setStreamInfo(info = {}) {
+    const prev = this.data.game;
+    this._applyStreamInfo(this.data, info);
+    if (this.data.game !== prev) this.data.gameCount = 0;
+    this._changed();
+    return { game: this.data.game, title: this.data.title, hostName: this.settings.hostName };
+  }
+
+  _applyStreamInfo(d, info) {
+    if (info.game !== undefined) d.game = cleanText(info.game, 60);
+    if (info.title !== undefined) d.title = cleanText(info.title, 100);
+    if (info.hostName !== undefined) {
+      this.settings.hostName = cleanText(info.hostName, 30) || DEFAULT_SETTINGS.hostName;
+      if (d.players[HOST]) d.players[HOST].name = this.settings.hostName;
+    }
+    if (d.game) {
+      const list = this.settings.recentGames.filter((g) => g !== d.game);
+      this.settings.recentGames = [d.game, ...list].slice(0, 10);
+    }
+  }
+
+  // 起動時のセットアップ画面から新しい配信を始める。古いデータを返す（アーカイブ用）
+  // cfg: { genre: 'versus' | 'souls' | 'edf', entry: 'open' | 'fixed', game, title, hostName,
+  //        players: [{ name, id, host }]（fixed の時。host = 配信者本人）, firstTo, teamSize, mode, partySize }
+  setupStream(cfg = {}) {
+    const genre = ['versus', 'souls', 'edf'].includes(cfg.genre) ? cfg.genre : 'versus';
+    const coop = genre !== 'versus';
+    const entry = !coop && cfg.entry === 'fixed' ? 'fixed' : 'open';
+    let players = [];
+    if (entry === 'fixed') {
+      players = (cfg.players || []).slice(0, 2).map((p) => ({ name: cleanText(p.name, 30), id: cleanText(p.id, 32), host: !!p.host }));
+      if (players.length !== 2 || players.some((p) => !p.host && !p.name)) return { ok: false, error: 'プレイヤーを 2 人入れてください' };
+      if (players[0].host && players[1].host) return { ok: false, error: '配信者は 1 人だけ指定できます' };
+    }
+    const hostP = players.find((p) => p.host);
+    const hostName = hostP && hostP.name ? hostP.name : cfg.hostName;
+    // 途中の段階（前の形式のまま組まれる試合など）では告知を出さない。最後に 1 回だけ出す
+    const autoPost = this.settings.autoPost;
+    this.settings.autoPost = false;
+    const old = this.newSession({ game: cfg.game, title: cfg.title, hostName });
+    const patch = { format: coop ? 'coop' : 'versus' };
+    if (coop) {
+      patch.coop = { preset: genre };
+      if (cfg.partySize) patch.coop.partySize = cfg.partySize;
+      patch.accepting = true;
+    } else if (entry === 'fixed') {
+      // 2 人固定：1対1 のローテーション（対戦が終わるたび同じ 2 人で次の対戦）。チャットからの参加は受け付けない
+      Object.assign(patch, { teamSize: 1, mode: 'rotation', hostPlay: hostP ? 'queue' : 'off', accepting: false });
+    } else {
+      if (cfg.teamSize) patch.teamSize = cfg.teamSize;
+      if (cfg.mode) patch.mode = cfg.mode;
+      patch.accepting = true;
+    }
+    if (!coop && cfg.firstTo) patch.firstTo = cfg.firstTo;
+    this.updateSettings(patch);
+    this.settings.autoPost = autoPost;
+    // 新しい配信なので、形式を切り替える途中で組まれた試合・パーティーは捨てて 1 から数え直す
+    const d = this.data;
+    d.entry = entry;
+    d.current = null; d.party = null; d.matchNo = 0; d.champ = null; d.streak = 0;
+    d.queue = d.queue.filter((k) => k !== HOST);
+    this._applyHostPlay();
+    if (this._isCoop()) this._newParty();
+    if (entry === 'fixed') {
+      d.queue = [];
+      for (const p of players) {
+        if (p.host) { d.queue.push(HOST); continue; }
+        const key = `manual:${++d.seq}`;
+        d.players[key] = { key, channelId: '', name: p.name, gameId: p.id, member: false, w: 0, l: 0, joinedAt: nowIso(), state: 'active', leaveAfter: false };
+        d.queue.push(key);
+      }
+    }
+    this._tryStart();
+    this.undoStack = [];
+    this._changed();
+    return { ok: true, old };
+  }
+
   // 新しい配信回を始める。古いデータを返す（アーカイブ用）
-  newSession() {
+  // info: { game, title, hostName }（省略した項目は前の配信から引き継ぐ。タイトルは引き継がない）
+  newSession(info = {}) {
     const old = this.data;
     if (old.endPrevAccepting != null) this.settings.accepting = old.endPrevAccepting; // 終了予告で締め切っていた受付を戻す
-    this.data = freshData(this.settings.hostName);
+    this.data = freshData(this.settings.hostName, { game: old.game });
+    this._applyStreamInfo(this.data, info);
     this.undoStack = [];
     this._applyHostPlay();
     this._tryStart();
@@ -997,10 +1299,18 @@ class Engine extends EventEmitter {
       mode: s.mode,
       modeName: MODES[s.mode],
       teamSize: s.teamSize,
+      firstTo: s.firstTo,
+      bonusSample: s.bonus.enabled && s.firstTo > 1 ? fill(s.bonus.text, { points: fmtPts(s.bonus.points) }) : '',
       accepting: s.accepting,
       joinCmd: s.commands.join[0],
       overlay: s.overlay,
-      current: d.current ? { no: d.current.no, teams: d.current.teams.map((t) => t.map(pl)) } : null,
+      game: d.game,
+      gameList: s.games.list,
+      gameLeft: this.gameLeft(),
+      roulette: d.roulette,
+      lastWin: d.lastWin,
+      current: d.current ? { no: d.current.no, teams: d.current.teams.map((t) => t.map(pl)), firstTo: s.firstTo, score: this.score(), games: d.current.games || [], pts: d.current.pts || [], bonus: d.current.bonus || null } : null,
+      bonusText: d.current && d.current.bonus ? fill(s.bonus.text, { points: fmtPts(d.current.bonus) }) : '',
       champ: champTeam ? { name: this.teamName(champTeam), streak: d.streak } : null,
       queue: d.queue.slice(0, 10).map((k) => ({ name: this.P(k).name })),
       queueCount: d.queue.length,
@@ -1009,22 +1319,22 @@ class Engine extends EventEmitter {
 
   historyCsv() {
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = [['番号', '形式', '人数', '開始', '終了', 'チームA / パーティー', 'ID', 'チームB', 'チームB ID', '結果', 'ボス・ミッション', '死亡', '判定']];
+    const rows = [['番号', '形式', '人数', '開始', '終了', 'チームA / パーティー', 'ID', 'チームB', 'チームB ID', '結果', 'ボス・ミッション', '死亡', '判定', 'ゲーム']];
     for (const h of this.data.history.slice().reverse()) {
       const method = h.method === 'manual' ? '手動' : h.method;
       if (h.type === 'coop') {
         const lb = COOP_PRESETS[h.preset] || COOP_PRESETS.souls;
         rows.push([h.no, '協力', `${h.names.length}人`, h.startedAt, h.endedAt, h.names.join('・'), h.ids.join('・'), '', '',
-          h.result === 'clear' ? lb.clear : lb.wipe, h.target, h.deaths.join('・'), method]);
+          h.result === 'clear' ? lb.clear : lb.wipe, h.target, h.deaths.join('・'), method, h.game || '']);
         continue;
       }
       const n = h.names[0].length;
       rows.push([h.no, MODES[h.mode] || h.mode, `${n}対${n}`, h.startedAt, h.endedAt,
         h.names[0].join('・'), h.ids[0].join('・'), h.names[1].join('・'), h.ids[1].join('・'),
-        `${h.names[h.winSide].join('・')} の勝ち`, '', '', method]);
+        `${h.names[h.winSide].join('・')} の勝ち${h.firstTo > 1 ? `（${h.firstTo}先 ${h.score[0]}-${h.score[1]}）` : ''}`, '', '', method, h.game || '']);
     }
     return '﻿' + rows.map((r) => r.map(esc).join(',')).join('\r\n');
   }
 }
 
-module.exports = { Engine, HOST, MODES, HOST_PLAY, COOP_PRESETS, DEFAULT_SETTINGS, fill, normalize };
+module.exports = { fmtPts, Engine, HOST, MODES, TEAM_SIZES, HOST_PLAY, COOP_PRESETS, DEFAULT_SETTINGS, fill, normalize };

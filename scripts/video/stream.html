@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>配信画面（ダミー）</title>
+<!-- 使い方動画（scripts/video.js）用：ダミーのゲーム画面の上に配信オーバーレイを重ねる。1920×1080 -->
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; font-family: "Yu Gothic UI", "Meiryo", sans-serif; }
+  canvas, iframe { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; border: 0; }
+  iframe { background: transparent; }
+  .dummy { position: absolute; left: 24px; bottom: 16px; color: rgba(255,255,255,.55); font-size: 20px; letter-spacing: .05em; text-shadow: 0 1px 3px #000; }
+  #card { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    background: radial-gradient(circle at 50% 40%, #27324d 0%, #10131c 70%); color: #fff; }
+  #card.on { display: flex; }
+  #card .logo { font-size: 150px; font-weight: 900; letter-spacing: .02em;
+    background: linear-gradient(90deg, #ffb347, #ff5f6d, #6a82fb, #42e695); -webkit-background-clip: text; color: transparent; }
+  #card .t { font-size: 72px; font-weight: 800; margin-top: 10px; }
+  #card .s { font-size: 38px; opacity: .8; margin-top: 28px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<canvas id="game" width="1920" height="1080"></canvas>
+<div class="dummy" id="dummy">※ 説明用のダミーのゲーム画面です</div>
+<iframe id="ov" allowtransparency="true"></iframe>
+<div id="card"><div class="logo" id="cLogo">MatchQueue</div><div class="t" id="cT"></div><div class="s" id="cS"></div></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  document.getElementById('ov').src = `http://127.0.0.1:${q.get('port')}/overlay`;
+  const cv = document.getElementById('game');
+  const g = cv.getContext('2d');
+  let scene = 'fight';
+  window.setScene = (s) => { scene = s; };
+  window.showCard = (t, s) => {
+    document.getElementById('cT').textContent = t || '';
+    document.getElementById('cS').innerHTML = s || '';
+    document.getElementById('card').classList.add('on');
+  };
+  window.hideCard = () => document.getElementById('card').classList.remove('on');
+
+  // 疑似乱数（毎回同じ背景）
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const city = Array.from({ length: 40 }, (_, i) => ({ x: i * 52 - 20 + rnd() * 20, w: 40 + rnd() * 50, h: 120 + rnd() * 260 }));
+  const stars = Array.from({ length: 120 }, () => ({ x: rnd() * 1920, y: rnd() * 600, r: rnd() * 2 + .5 }));
+
+  // ---------- 対戦ゲーム（2 人のファイター） ----------
+  const F = [
+    { x: 700, dir: 1, col: '#ff7a3d', dark: '#a33d12', hp: 1, atk: 0, hit: 0, name: 'FIGHTER A' },
+    { x: 1220, dir: -1, col: '#3db6ff', dark: '#125a8f', hp: 1, atk: 0, hit: 0, name: 'FIGHTER B' },
+  ];
+  const sparks = [];
+  let timer = 99, tick = 0, roundT = 0;
+
+  function fighter(f, t) {
+    const groundY = 860;
+    const bob = Math.sin(t / 180 + f.x) * 6;
+    const hitShake = f.hit > 0 ? Math.sin(t / 15) * 8 : 0;
+    const x = f.x + hitShake, y = groundY + bob;
+    g.save();
+    g.translate(x, y);
+    g.scale(f.dir, 1);
+    // 影
+    g.fillStyle = 'rgba(0,0,0,.35)';
+    g.beginPath(); g.ellipse(0, 10 - bob, 90, 18, 0, 0, Math.PI * 2); g.fill();
+    g.lineCap = 'round';
+    // 脚
+    g.strokeStyle = f.dark; g.lineWidth = 30;
+    const step = Math.sin(t / 140) * 12;
+    g.beginPath(); g.moveTo(-10, -150); g.lineTo(-45 + step, -75); g.lineTo(-55, 0); g.stroke();
+    g.beginPath(); g.moveTo(10, -150); g.lineTo(40 - step, -75); g.lineTo(55, 0); g.stroke();
+    // 胴
+    g.fillStyle = f.col;
+    g.beginPath(); g.roundRect(-42, -300, 84, 160, 30); g.fill();
+    g.fillStyle = 'rgba(255,255,255,.18)';
+    g.beginPath(); g.roundRect(-30, -290, 26, 130, 14); g.fill();
+    // 腕（攻撃中は前に伸ばす）
+    const reach = f.atk > 0 ? Math.sin(Math.min(1, f.atk) * Math.PI) : 0;
+    g.strokeStyle = f.col; g.lineWidth = 26;
+    g.beginPath(); g.moveTo(20, -270); g.lineTo(60 + reach * 90, -230 - reach * 10); g.lineTo(80 + reach * 160, -250 - reach * 10); g.stroke();
+    g.beginPath(); g.moveTo(-20, -270); g.lineTo(-30, -210); g.lineTo(20, -230); g.stroke();
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(85 + reach * 160, -250 - reach * 10, 22, 0, Math.PI * 2); g.fill();
+    // 頭
+    g.fillStyle = '#f3d2b3';
+    g.beginPath(); g.arc(0, -345, 48, 0, Math.PI * 2); g.fill();
+    g.fillStyle = f.dark; // はちまき
+    g.fillRect(-48, -372, 96, 16);
+    g.beginPath(); g.moveTo(-44, -366); g.lineTo(-95, -350 + Math.sin(t / 90) * 10); g.lineTo(-90, -334 + Math.sin(t / 90) * 10); g.closePath(); g.fill();
+    g.fillStyle = '#222'; g.fillRect(16, -350, 10, 12);
+    g.restore();
+  }
+
+  function hud() {
+    const W = 380, Y = 34;
+    for (const [i, f] of F.entries()) {
+      const x0 = i === 0 ? 960 - 70 - W : 960 + 70;
+      g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(x0 - 4, Y - 4, W + 8, 34);
+      const w = W * Math.max(0, f.hp);
+      g.fillStyle = f.hp > .3 ? '#ffd23f' : '#ff4b4b';
+      if (i === 0) g.fillRect(x0 + W - w, Y, w, 26); else g.fillRect(x0, Y, w, 26);
+      g.fillStyle = '#fff'; g.font = 'bold 22px "Segoe UI", sans-serif';
+      g.textAlign = i === 0 ? 'left' : 'right';
+      g.fillText(f.name, i === 0 ? x0 : x0 + W, Y + 56);
+    }
+    g.fillStyle = 'rgba(0,0,0,.6)'; g.beginPath(); g.roundRect(960 - 56, 20, 112, 74, 12); g.fill();
+    g.fillStyle = '#fff'; g.font = 'bold 56px "Segoe UI", sans-serif'; g.textAlign = 'center';
+    g.fillText(String(Math.max(0, Math.ceil(timer))), 960, 78);
+  }
+
+  function drawFight(t, dt) {
+    // 夕焼けの空・街・床
+    const sky = g.createLinearGradient(0, 0, 0, 760);
+    sky.addColorStop(0, '#1d2b5a'); sky.addColorStop(.55, '#d65a6b'); sky.addColorStop(1, '#ffb36b');
+    g.fillStyle = sky; g.fillRect(0, 0, 1920, 1080);
+    g.fillStyle = 'rgba(255,240,200,.85)'; g.beginPath(); g.arc(1500, 520, 110, 0, Math.PI * 2); g.fill();
+    for (const s of stars.slice(0, 50)) { g.fillStyle = `rgba(255,255,255,${.3 + .3 * Math.sin(t / 500 + s.x)})`; g.fillRect(s.x, s.y * .5, s.r, s.r); }
+    for (const c of city) {
+      g.fillStyle = '#2a1f3d'; g.fillRect(c.x, 760 - c.h, c.w, c.h);
+      g.fillStyle = 'rgba(255,220,120,.5)';
+      for (let yy = 760 - c.h + 16; yy < 740; yy += 28) for (let xx = c.x + 8; xx < c.x + c.w - 10; xx += 16) if ((xx * yy) % 7 < 3) g.fillRect(xx, yy, 6, 10);
+    }
+    const fl = g.createLinearGradient(0, 760, 0, 1080);
+    fl.addColorStop(0, '#5b4a6e'); fl.addColorStop(1, '#2b2236');
+    g.fillStyle = fl; g.fillRect(0, 760, 1920, 320);
+    g.strokeStyle = 'rgba(255,255,255,.08)'; g.lineWidth = 2;
+    for (let i = -12; i <= 12; i++) { g.beginPath(); g.moveTo(960 + i * 40, 760); g.lineTo(960 + i * 220, 1080); g.stroke(); }
+
+    // 動き：近づいたり離れたり、ときどき攻撃
+    tick += dt;
+    roundT += dt;
+    timer -= dt / 1000;
+    if (timer < 0 || F.some((f) => f.hp <= 0)) { timer = 99; F.forEach((f) => (f.hp = 1)); }
+    const gap = F[1].x - F[0].x;
+    const want = 330 + Math.sin(t / 1300) * 160;
+    F[0].x += Math.sign(gap - want) * dt * .12;
+    F[1].x -= Math.sign(gap - want) * dt * .12;
+    F[0].x = Math.max(300, Math.min(F[0].x, 1400)); F[1].x = Math.max(520, Math.min(F[1].x, 1620));
+    if (tick > 900) {
+      tick = 0;
+      const a = Math.random() < .5 ? 0 : 1;
+      F[a].atk = .001;
+    }
+    for (const [i, f] of F.entries()) {
+      if (f.atk > 0) {
+        const before = f.atk;
+        f.atk += dt / 260;
+        if (before < .5 && f.atk >= .5 && Math.abs(F[1].x - F[0].x) < 420) {
+          const o = F[1 - i];
+          o.hp -= .08 + Math.random() * .06; o.hit = 250;
+          for (let k = 0; k < 14; k++) sparks.push({ x: (F[0].x + F[1].x) / 2, y: 610, vx: (Math.random() - .5) * 1.4, vy: (Math.random() - .7) * 1.2, life: 400 });
+        }
+        if (f.atk >= 1) f.atk = 0;
+      }
+      if (f.hit > 0) f.hit -= dt;
+    }
+    F.forEach((f) => fighter(f, t));
+    for (const s of sparks) {
+      s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+      g.fillStyle = `rgba(255,${180 + Math.random() * 70},80,${Math.max(0, s.life / 400)})`;
+      g.beginPath(); g.arc(s.x, s.y, 7, 0, Math.PI * 2); g.fill();
+    }
+    while (sparks.length && sparks[0].life <= 0) sparks.shift();
+    hud();
+  }
+
+  // ---------- 協力プレイ（ボス戦） ----------
+  let bossHp = 1, slash = 0;
+  function drawBoss(t, dt) {
+    const bg = g.createRadialGradient(960, 480, 50, 960, 480, 1100);
+    bg.addColorStop(0, '#3b3446'); bg.addColorStop(1, '#0b0a10');
+    g.fillStyle = bg; g.fillRect(0, 0, 1920, 1080);
+    // 柱
+    for (let i = 0; i < 6; i++) {
+      const x = 120 + i * 340;
+      g.fillStyle = '#1a1722'; g.fillRect(x, 120, 70, 700);
+      g.fillStyle = 'rgba(255,255,255,.04)'; g.fillRect(x + 8, 120, 14, 700);
+    }
+    g.fillStyle = '#16131c'; g.fillRect(0, 800, 1920, 280);
+    // 霧
+    for (let i = 0; i < 6; i++) {
+      g.fillStyle = 'rgba(180,170,210,.05)';
+      g.beginPath(); g.ellipse((t / 20 + i * 400) % 2400 - 200, 820, 380, 60, 0, 0, Math.PI * 2); g.fill();
+    }
+    // ボス（大きな影）
+    const by = 520 + Math.sin(t / 700) * 14;
+    g.fillStyle = '#05040a';
+    g.beginPath(); g.moveTo(1180, 820); g.quadraticCurveTo(1150, by - 120, 1330, by - 260); g.quadraticCurveTo(1520, by - 120, 1480, 820); g.closePath(); g.fill();
+    g.beginPath(); g.arc(1330, by - 300, 85, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.moveTo(1270, by - 360); g.lineTo(1220, by - 470); g.lineTo(1300, by - 380); g.fill();
+    g.beginPath(); g.moveTo(1390, by - 360); g.lineTo(1440, by - 470); g.lineTo(1360, by - 380); g.fill();
+    g.fillStyle = `rgba(255,60,40,${.7 + .3 * Math.sin(t / 200)})`;
+    g.beginPath(); g.arc(1300, by - 305, 10, 0, Math.PI * 2); g.arc(1360, by - 305, 10, 0, Math.PI * 2); g.fill();
+    // 騎士（プレイヤー）
+    const kx = 640 + Math.sin(t / 900) * 40, ky = 820;
+    g.save(); g.translate(kx, ky);
+    g.fillStyle = 'rgba(0,0,0,.4)'; g.beginPath(); g.ellipse(0, 4, 70, 14, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#7b8496'; g.beginPath(); g.roundRect(-34, -210, 68, 130, 18); g.fill();
+    g.fillStyle = '#5b6273'; g.fillRect(-30, -80, 22, 80); g.fillRect(8, -80, 22, 80);
+    g.fillStyle = '#9aa3b5'; g.beginPath(); g.arc(0, -240, 34, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#1b1e26'; g.fillRect(-20, -246, 40, 8);
+    g.fillStyle = '#6a2a2a'; g.beginPath(); g.moveTo(-30, -200); g.lineTo(-70, -40); g.lineTo(-20, -60); g.fill();
+    slash = (slash + dt / 1400) % 1;
+    const ang = -1.2 + Math.sin(slash * Math.PI * 2) * 1.1;
+    g.rotate(ang); g.fillStyle = '#dfe6f2'; g.fillRect(20, -190, 160, 12); g.fillStyle = '#8a6a2a'; g.fillRect(4, -194, 22, 20);
+    g.restore();
+    // ボスの体力
+    bossHp -= dt / 90000; if (bossHp < .05) bossHp = 1;
+    g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(560, 950 - 820, 800, 22);
+    g.fillStyle = '#b3261e'; g.fillRect(564, 954 - 820, 792 * bossHp, 14);
+    g.fillStyle = '#e9e4d8'; g.font = '28px "Yu Mincho", serif'; g.textAlign = 'left';
+    g.fillText('名もなき影の王（ダミー）', 560, 920 - 820);
+  }
+
+  let last = performance.now();
+  function loop(t) {
+    const dt = Math.min(50, t - last); last = t;
+    if (scene === 'boss') drawBoss(t, dt); else drawFight(t, dt);
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+</script>
+</body>
+</html>
