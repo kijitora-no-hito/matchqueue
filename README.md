@@ -17,6 +17,8 @@ YouTube のゲーム配信で行う **視聴者参加型のルームマッチ・
 
 <p align="center"><b>📖 <a href="docs/guide.md">使い方ガイド</a></b> — ゲーム別のおすすめ設定、配信中の操作、視聴者への案内文</p>
 
+<p align="center"><b>🎬 <a href="https://github.com/kijitora-no-hito/matchqueue/releases/download/v0.4.0/MatchQueue-tutorial.mp4">使い方動画（約5分・ずんだもん解説）</a></b> — セットアップ画面から 10先・ゲーム切り替え・途中参加型・協力プレイまで</p>
+
 ![進行画面（対戦）](docs/images/versus.png)
 
 ## できること

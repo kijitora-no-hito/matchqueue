@@ -498,9 +498,10 @@
   <form id="gameForm" autocomplete="off">
     <h3>使うゲームの候補</h3>
     <div class="field top"><label>候補<br><span class="small mute">1行に1つ</span></label><textarea id="gdList" rows="7" class="grow" placeholder="例：&#10;スマブラ&#10;スト6&#10;鉄拳8"></textarea></div>
-    <div class="field"><label>切り替え</label><select id="gdEvery"><option value="0">手動（ボタンで切り替え）</option><option value="1">1試合ごと</option><option value="2">2試合ごと</option><option value="3">3試合ごと</option><option value="5">5試合ごと</option><option value="10">10試合ごと</option></select></div>
-    <div class="field"><label>次のゲーム</label><select id="gdOrder"><option value="order">候補の順番どおり</option><option value="random">ルーレット（ランダム）</option></select></div>
-    <p class="small mute dlgnote">切り替えると、チャット投稿（候補）とオーバーレイで次のゲームをお知らせします。先取制（10先など）の時は、1回の対戦（10先 1回）で 1 試合と数えます。</p>
+    <div class="field"><label>切り替え</label><select id="gdEvery"><option value="0">手動（ボタンで切り替え）</option><option value="1">1試合（本）ごと</option><option value="2">2試合（本）ごと</option><option value="3">3試合（本）ごと</option><option value="5">5試合（本）ごと</option><option value="10">10試合（本）ごと</option></select></div>
+    <div class="field"><label>次のゲーム</label><select id="gdOrder"><option value="order">候補の順番どおり</option><option value="random">ルーレット（ランダム）</option><option value="mixed">一巡は順番どおり、その後ルーレット</option></select></div>
+    <div class="field"><label>先取制の数え方<br><span class="small mute">10先など</span></label><select id="gdCount"><option value="game">1 本ごと（10先の途中でも切り替え）</option><option value="match">1 対戦（10先 1 回）ごと</option></select></div>
+    <p class="small mute dlgnote">切り替えると、チャット投稿（候補）とオーバーレイで次のゲームをお知らせします。先取制（10先など）の時は「先取制の数え方」で、1 本ごとに数えるか、1 回の対戦（10先 1 回）を 1 試合と数えるかを選べます。</p>
     <div class="dlgbtns">
       <button type="button" class="btn" id="gameCancel">やめる</button>
       <button type="submit" class="btn primary">保存</button>

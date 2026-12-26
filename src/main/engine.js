@@ -57,7 +57,8 @@ const DEFAULT_SETTINGS = {
   startupWizard: true, // 起動時に「続ける／新たにセットアップ」の画面を出す
   // 使うゲームの候補と切り替え。every = 何試合（協力はプレイ）ごとに替えるか（0 = 手動）
   // order: 'order' 候補の順番どおり | 'random' ルーレット（今のゲーム以外からランダム）
-  games: { list: [], every: 0, order: 'order' },
+  // count: 先取制の数え方。'game' = 1 本ごと（10先の途中でも替わる）/ 'match' = 1 対戦（10先 1 回）ごと
+  games: { list: [], every: 0, order: 'order', count: 'game' },
   gameIdMaxLength: 32,
   gameIdPattern: '',
   commands: {
@@ -174,6 +175,7 @@ function freshData(hostName, info = {}) {
     endAt: null, // 配信終了予告：この番号の試合・プレイで終わり（null なら予告なし）
     endPrevAccepting: null, // 予告前の参加受付の状態（取り消した時に戻す）
     gameCount: 0, // 今のゲームで終えた試合・プレイ数（ゲーム候補の自動切り替え用）
+    playedGames: [], // この配信で 1 試合以上やったゲーム（「一巡は順番、その後ルーレット」用）
     roulette: null, // 直近のルーレット { id, list, pick }（オーバーレイ・画面の演出用）
     entry: 'open', // 参加のしかた：open 途中参加型（チャットで受付） | fixed 指定したプレイヤー
     lastWin: null, // 先取制の直近の決着 { id, name, score, firstTo, bonus }（「勝者〇〇！！」テロップ用）
@@ -199,6 +201,7 @@ function migrate(settings, data) {
   if (data.game === undefined) { data.game = ''; data.title = ''; }
   if (!Array.isArray(settings.recentGames)) settings.recentGames = [];
   if (data.gameCount === undefined) { data.gameCount = 0; data.roulette = null; }
+  if (!Array.isArray(data.playedGames)) data.playedGames = [];
   if (data.lastWin === undefined) data.lastWin = null;
   if (data.entry === undefined) data.entry = 'open';
 }
@@ -332,7 +335,7 @@ class Engine extends EventEmitter {
 
   _snapshot() {
     const d = this.data;
-    this.undoStack.push(JSON.stringify({ players: d.players, queue: d.queue, current: d.current, party: d.party, champ: d.champ, streak: d.streak, matchNo: d.matchNo, history: d.history, game: d.game, gameCount: d.gameCount }));
+    this.undoStack.push(JSON.stringify({ players: d.players, queue: d.queue, current: d.current, party: d.party, champ: d.champ, streak: d.streak, matchNo: d.matchNo, history: d.history, game: d.game, gameCount: d.gameCount, playedGames: d.playedGames }));
     if (this.undoStack.length > 30) this.undoStack.shift();
   }
 
@@ -637,16 +640,20 @@ class Engine extends EventEmitter {
     const idx = side - 1;
     const games = (d.current.games = d.current.games || []);
     const pts = (d.current.pts = d.current.pts || []);
+    const gn = (d.current.gameNames = d.current.gameNames || []);
+    gn[games.length] = d.game;
     games.push(idx);
     pts[games.length - 1] = d.current.bonus || 1;
     d.current.bonus = null;
     const sc = this.score();
     const firstTo = s.firstTo;
+    const perGame = firstTo > 1 && s.games.count === 'game';
     if (sc[idx] < firstTo) { // まだ先取数に届いていない：対戦は続く
       // 特別ルール：点差の付いたマッチポイントで自動発動
       if (s.bonus.auto && this.bonusHint()) this._applyBonus();
+      const switched = perGame ? this._countGame(true) : null; // 1 本ごとに数える時は 10先の途中でもゲームを替える
       this._changed();
-      return { game: games.length, score: sc, continued: true };
+      return { game: games.length, score: sc, continued: true, switched };
     }
     const win = teams[idx];
     const lose = teams[1 - idx];
@@ -661,6 +668,7 @@ class Engine extends EventEmitter {
       firstTo, score: sc, games: games.slice(),
       pts: pts.some((p) => p > 1) ? pts.slice() : undefined,
       game: d.game,
+      gameNames: new Set(gn).size > 1 ? gn.slice() : undefined, // 10先の途中でゲームが替わった時は 1 本ずつのゲーム
     });
     if (firstTo > 1) {
       d.lastWin = { id: Date.now(), no, name: this.teamName(win), side: idx, score: sc.map(fmtPts), firstTo, bonus: pts[games.length - 1] > 1 };
@@ -690,8 +698,10 @@ class Engine extends EventEmitter {
       teams.flat().forEach((k) => this._requeue(k));
       d.champ = null; d.streak = 0;
     }
-    const switched = this._countGame();
-    this._buildMatch(stay);
+    // 指定したプレイヤー（決まった 2 人）の先取制は、決着したら一旦終わり（次の対戦は「次の対戦を組む」で）
+    const stop = d.entry === 'fixed' && firstTo > 1;
+    const switched = this._countGame(false, stop);
+    if (!stop) this._buildMatch(stay);
     const finished = !d.current && d.endAt != null && d.matchNo >= d.endAt;
     if (finished) this._emitEndDone();
     this._changed();
@@ -1086,7 +1096,8 @@ class Engine extends EventEmitter {
     const raw = Array.isArray(g.list) ? g.list : String(g.list || '').split(/\r?\n/);
     g.list = [...new Set(raw.map((x) => cleanText(x, 60)).filter(Boolean))].slice(0, 30);
     g.every = Math.min(99, Math.max(0, Math.round(Number(g.every)) || 0));
-    if (g.order !== 'random') g.order = 'order';
+    if (!['random', 'mixed'].includes(g.order)) g.order = 'order';
+    if (g.count !== 'match') g.count = 'game';
   }
 
   // オーバーレイの配置・見た目の値を安全な範囲に収める
@@ -1125,11 +1136,21 @@ class Engine extends EventEmitter {
 
   // ---------- ゲーム候補の切り替え・ルーレット ----------
   // 対戦・プレイが 1 つ終わるごとに呼ぶ。規定数に達したら次のゲームへ。切り替えたらゲーム名を返す
-  _countGame() {
+  // mid = 先取制の途中 / noSwitch = 数えるだけで替えない（対戦を続けない時。次の 1 本で替わる）
+  _countGame(mid = false, noSwitch = false) {
     const g = this.settings.games;
-    this.data.gameCount = (this.data.gameCount || 0) + 1;
-    if (!(g.every > 0) || g.list.length < 2 || this.data.gameCount < g.every) return null;
-    if (this._pastEnd(this.data.matchNo + 1)) return null; // 終了予告で次がないなら替えない
+    const d = this.data;
+    d.gameCount = (d.gameCount || 0) + 1;
+    if (d.game && !d.playedGames.includes(d.game)) d.playedGames.push(d.game);
+    if (noSwitch) return null;
+    if (!(g.every > 0) || g.list.length < 2 || d.gameCount < g.every) return null;
+    if (!mid && this._pastEnd(d.matchNo + 1)) return null; // 終了予告で次がないなら替えない
+    if (g.order === 'mixed') {
+      // 一巡は候補の順番どおり、全部やったらルーレット
+      const i = g.list.indexOf(d.game);
+      const rest = [...g.list.slice(i + 1), ...g.list.slice(0, Math.max(0, i))].filter((x) => !d.playedGames.includes(x));
+      return rest.length ? this._switchGame(rest[0], 'next') : this.spinGame();
+    }
     return g.order === 'random' ? this.spinGame() : this.nextGame();
   }
 

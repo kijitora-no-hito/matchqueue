@@ -197,21 +197,25 @@ function renderStreamInfo() {
 
 // 進行画面のゲーム切り替えバー（候補・残り試合数・ルーレット）
 let lastRouletteId;
+function gameUnit() {
+  if (isCoop()) return 'プレイ';
+  return S.settings.firstTo > 1 && S.settings.games.count !== 'match' ? '本' : '試合';
+}
 function renderGamebar() {
   const g = S.settings.games;
   const cur = S.data.game;
-  const unit = isCoop() ? 'プレイ' : '試合';
+  const unit = gameUnit();
   const has = g.list.length > 0;
   $('#gamebar').classList.toggle('empty', !has);
   $('#gbNow').innerHTML = has ? 'ゲーム' : `🎮 ${cur ? `<b>${esc(cur)}</b>　` : ''}<span class="mute">使うゲームの候補を登録すると、数試合ごとの切り替えやルーレットができます</span>`;
   $('#gbChips').innerHTML = g.list.map((x) => `<button class="gchip${x === cur ? ' on' : ''}" data-act="pickGame" data-args="${esc(JSON.stringify([x]))}" title="このゲームに切り替える">${esc(x)}</button>`).join('');
   const left = S.gameLeft;
   $('#gbLeft').textContent = left == null ? (has ? '手動切り替え' : '')
-    : `あと ${left} ${unit}で${g.order === 'random' ? 'ルーレット' : '次のゲーム'}`;
+    : `あと ${left} ${unit}で${g.order === 'random' || (g.order === 'mixed' && g.list.every((x) => (S.data.playedGames || []).includes(x) || x === S.data.game)) ? 'ルーレット' : '次のゲーム'}`;
   $('#gbNext').hidden = g.list.length < 2;
   $('#gbSpin').hidden = g.list.length < 2;
   $('#gbEdit').textContent = has ? '候補を編集' : '＋ 候補を登録';
-  $('#setGames').textContent = has ? `${g.list.join('、')}（${g.every ? `${g.every}${unit}ごと・${g.order === 'random' ? 'ルーレット' : '順番'}` : '手動'}）` : '（未登録）';
+  $('#setGames').textContent = has ? `${g.list.join('、')}（${g.every ? `${g.every}${unit}ごと・${{ random: 'ルーレット', mixed: '一巡は順番→ルーレット' }[g.order] || '順番'}` : '手動'}）` : '（未登録）';
   const rl = S.data.roulette;
   if (lastRouletteId === undefined) lastRouletteId = rl ? rl.id : null;
   else if (rl && rl.id !== lastRouletteId) { lastRouletteId = rl.id; playRoulette(rl); }
@@ -230,13 +234,24 @@ function showWinTelop(w) {
   $('#wlName').textContent = `勝者 ${w.name}！！`;
   $('#wlSub').textContent = `${w.score[0]} - ${w.score[1]}（${w.firstTo}先）${w.bonus ? ' 特別ルールで大逆転！' : ''}`;
   box.hidden = true; void box.offsetWidth; box.hidden = false;
+  winUntil = Date.now() + 4000;
   winTimer = setTimeout(() => { box.hidden = true; }, 4000);
 }
+let winUntil = 0;
 $('#winTelop').addEventListener('click', () => { clearTimeout(winTimer); $('#winTelop').hidden = true; });
 
 // ルーレット演出：候補を高速で回して、だんだん遅くして決まったゲームで止める
 let rouletteTimer;
 function playRoulette(rl) {
+  // 決着テロップと同時に来たら、テロップが消えてから回す
+  clearTimeout(rouletteTimer);
+  rouletteTimer = setTimeout(function wait() {
+    const left = winUntil - Date.now();
+    if (left > 0) { rouletteTimer = setTimeout(wait, left); return; }
+    spinRoulette(rl);
+  }, 0);
+}
+function spinRoulette(rl) {
   const box = $('#roulette');
   const list = rl.list.length ? rl.list : [rl.pick];
   clearTimeout(rouletteTimer);
@@ -396,7 +411,12 @@ function renderMatch() {
   if (!c) {
     const needed = slotsNeeded();
     const can = S.data.queue.length >= needed;
-    $('#match').innerHTML = `<div class="emptymatch">${can ? '対戦を組めます。' : `対戦できる参加者が足りません（あと ${needed - S.data.queue.length} 人）。<br>チャットの参加表明を待っています…`}
+    const fixedDone = S.data.entry === 'fixed' && S.data.history.length > 0;
+    $('#match').innerHTML = fixedDone && can
+      ? `<div class="emptymatch">対戦が終わりました。もう一度やる時は下のボタンで同じ 2 人の対戦を組みます。
+      <br><button class="btn primary" data-act="startNext">同じ 2 人でもう一度</button>
+      ${S.canUndo ? '<br><button class="btn" data-act="undo">↶ 直前の結果を取り消し</button>' : ''}</div>${lastResultHtml()}`
+      : `<div class="emptymatch">${can ? '対戦を組めます。' :`対戦できる参加者が足りません（あと ${needed - S.data.queue.length} 人）。<br>チャットの参加表明を待っています…`}
       ${can ? '<br><button class="btn primary" data-act="startNext">次の対戦を組む</button>' : ''}
       ${S.canUndo ? '<br><button class="btn" data-act="undo">↶ 直前の操作を取り消し</button>' : ''}</div>${lastResultHtml()}`;
     return;
@@ -718,7 +738,7 @@ function buildTplGrid() {
 const after = {
   result: (r) => {
     if (r.value && r.value.streakOut) toast(`${r.value.streakOut.name} さん ${r.value.streakOut.streak}連勝で交代！`);
-    else if (r.value && r.value.switched && S.settings.games.order !== 'random') toast(`ゲームを「${r.value.switched}」に切り替えました`);
+    else if (r.value && r.value.switched && S.settings.games.order !== 'random' && !(S.data.roulette && Date.now() - S.data.roulette.id < 3000)) toast(`ゲームを「${r.value.switched}」に切り替えました`);
   },
   pickGame: (r) => { if (r.value) toast(`ゲームを「${r.value}」にしました`); },
   nextGame: (r) => { if (r.value) toast(`ゲームを「${r.value}」にしました`); },
@@ -961,10 +981,11 @@ function openGameDialog() {
   $('#gdList').value = g.list.join('\n');
   $('#gdEvery').value = String(g.every);
   if ($('#gdEvery').value !== String(g.every)) {
-    $('#gdEvery').insertAdjacentHTML('beforeend', `<option value="${g.every}">${g.every}試合ごと</option>`);
+    $('#gdEvery').insertAdjacentHTML('beforeend', `<option value="${g.every}">${g.every}試合（本）ごと</option>`);
     $('#gdEvery').value = String(g.every);
   }
   $('#gdOrder').value = g.order;
+  $('#gdCount').value = g.count || 'game';
   $('#gameDlg').showModal();
   $('#gdList').focus();
 }
@@ -973,7 +994,7 @@ $('#gameCancel').addEventListener('click', () => $('#gameDlg').close());
 $('#gameForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const list = $('#gdList').value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-  const r = await act('updateSettings', { games: { list, every: Number($('#gdEvery').value), order: $('#gdOrder').value } });
+  const r = await act('updateSettings', { games: { list, every: Number($('#gdEvery').value), order: $('#gdOrder').value, count: $('#gdCount').value } });
   if (r.error) return;
   $('#gameDlg').close();
   toast(list.length ? `ゲームの候補を保存しました（${list.length} 件）` : 'ゲームの候補を空にしました');

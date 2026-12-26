@@ -72,7 +72,7 @@
   @keyframes giraPulse{0%{transform:scale(1) rotate(-1deg)}100%{transform:scale(1.06) rotate(1deg)}}
   @keyframes bonusIn{0%{transform:scale(4);opacity:0}100%{transform:scale(1);opacity:1}}
   /* ゲームルーレット（画面中央に一時表示） */
-  .roulette{position:absolute;left:960px;top:470px;transform:translate(-50%,-50%);text-align:center;background:var(--panel-strong);
+  .roulette{z-index:50;position:absolute;left:960px;top:470px;transform:translate(-50%,-50%);text-align:center;background:var(--panel-strong);
     border:4px solid var(--accent);border-radius:24px;padding:28px 70px;min-width:700px;box-shadow:0 0 60px var(--accent-soft)}
   .roulette .rt{font-size:30px;opacity:.85;letter-spacing:.1em}
   .roulette .rn{font-size:84px;font-weight:900;white-space:nowrap;min-height:100px}
@@ -81,7 +81,7 @@
   .roulette.out{opacity:0;transition:opacity .8s}
 
   /* 先取制の決着：「勝者〇〇！！」テロップ */
-  .wintelop{position:absolute;left:960px;top:440px;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;pointer-events:none}
+  .wintelop{z-index:51;position:absolute;left:960px;top:440px;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;pointer-events:none}
   .wintelop .wl{font-size:120px;font-weight:900;line-height:1.1;color:#fff;-webkit-text-stroke:3px var(--accent);
     text-shadow:0 0 18px var(--accent),0 0 40px var(--accent),0 8px 0 #000;animation:winIn .8s cubic-bezier(.2,1.5,.4,1)}
   .wintelop .wl.p1{-webkit-text-stroke-color:var(--p1);text-shadow:0 0 18px var(--p1),0 0 40px var(--p1),0 8px 0 #000}
@@ -136,6 +136,7 @@
   const EDIT = new URLSearchParams(location.search).has('edit');
   const DEFAULT_FONT = '"Segoe UI","Yu Gothic UI","Meiryo",sans-serif';
   // 各要素の基準点（要素の幅・高さに対する割合）。layout の x,y はこの点の画面上の位置
+  const BUILD = '__MQ_BUILD__'; // サーバが配信時に版（内容のハッシュ）に置き換える
   const ANCHORS = { join: [0, 0], queue: [1, 0], match: [0.5, 1], notices: [0, 0] };
   let lastNo = null;
   let layout = {};
@@ -173,7 +174,10 @@
     el.style.transform = `translate(${-ax * 100}%, ${-ay * 100}%) scale(${l.scale})`;
   }
 
+  let lastState = null;
+  const shownGame = (s) => (rlHide ? rlHide.prev : s.game);
   function render(s) {
+    lastState = s;
     const o = s.overlay;
     applyStyle(o.style);
     // 「現在の対戦」の中の各部分の大きさ（zoom なので並びの間隔も一緒に変わる）
@@ -234,7 +238,7 @@
       if (bonusOn && bonus.hidden) { bonus.classList.remove('enter'); void bonus.offsetWidth; bonus.classList.add('enter'); setTimeout(() => bonus.classList.remove('enter'), 700); }
       bonus.hidden = !bonusOn;
       if (bonusOn) bonus.textContent = bonusText;
-      r.innerHTML = `${end && end.last && !sample ? '<b>LAST</b> ' : ''}${s.gameList && s.gameList.length > 1 && s.game ? `<b>${esc(s.game)}</b> ・ ` : ''}MATCH ${c.no}${ft ? ` ・ <b>${c.firstTo}先</b>` : ''}${s.champ ? ` ・ <b>${esc(s.champ.name)} ${s.champ.streak}連勝中</b>` : ''}`;
+      r.innerHTML = `${end && end.last && !sample ? '<b>LAST</b> ' : ''}${s.gameList && s.gameList.length > 1 && shownGame(s) ? `<b>${esc(shownGame(s))}</b> ・ ` : ''}MATCH ${c.no}${ft ? ` ・ <b>${c.firstTo}先</b>` : ''}${s.champ ? ` ・ <b>${esc(s.champ.name)} ${s.champ.streak}連勝中</b>` : ''}`;
       const team = (t) => t.map((p) => `<div class="mem">${esc(p.name)}${p.gameId ? `<small>${esc(p.gameId)}</small>` : ''}</div>`).join('');
       const n = c.teams[0].length;
       m.classList.toggle('duo', n > 1);
@@ -271,6 +275,16 @@
     if (lastRoulette === undefined) { lastRoulette = id; return; }
     if (!rl || id === lastRoulette) return;
     lastRoulette = id;
+    // 回り終わるまで、決まったゲームは伏せておく（お知らせ・対戦カードの帯は前のゲームのまま）
+    rlHide = { prev: rl.prev || '' };
+    // 決着テロップと同時に来たら、テロップが消えてから回す（中央で重ならないように）
+    setTimeout(function wait() {
+      const left = winUntil - Date.now();
+      if (left > 0) { rTimer = setTimeout(wait, left); return; }
+      spin(rl);
+    }, 0);
+  }
+  function spin(rl) {
     const box = $('#roulette');
     const list = rl.list && rl.list.length ? rl.list : [rl.pick];
     clearTimeout(rTimer);
@@ -285,6 +299,9 @@
         $('#rn').textContent = rl.pick;
         $('#rs').textContent = '次のゲームに決定！';
         box.classList.add('done');
+        rlHide = null;
+        if (lastState) render(lastState);
+        pendingNotices.splice(0).forEach((n) => showNotice(n.text, n.keep));
         rTimer = setTimeout(() => { box.classList.add('out'); rTimer = setTimeout(() => { box.hidden = true; }, 800); }, 4000);
         return;
       }
@@ -298,6 +315,7 @@
   // 先取制の決着テロップ：前回と違う id が来たら出す（最初の 1 回は出さない）
   let lastWinId;
   let wTimer;
+  let winUntil = 0;
   function winTelop(w) {
     const id = w ? w.id : null;
     if (lastWinId === undefined) { lastWinId = id; return; }
@@ -310,10 +328,17 @@
     $('#ws').textContent = `${w.score[0]} - ${w.score[1]}（${w.firstTo}先）${w.bonus ? ' 特別ルールで大逆転！' : ''}`;
     box.classList.remove('out');
     box.hidden = true; void box.offsetWidth; box.hidden = false;
+    winUntil = Date.now() + 7000;
     wTimer = setTimeout(() => { box.classList.add('out'); wTimer = setTimeout(() => { box.hidden = true; }, 1000); }, 6000);
   }
 
+  // ルーレットの結果のお知らせが先に出てしまわないよう、少し待ってから出す（回っている間はためておく）
+  let rlHide = null;
+  const pendingNotices = [];
   function notice(text, keep) {
+    setTimeout(() => { if (rlHide) pendingNotices.push({ text, keep }); else showNotice(text, keep); }, 250);
+  }
+  function showNotice(text, keep) {
     const box = $('#notices');
     const el = document.createElement('div');
     el.className = 'notice';
@@ -383,6 +408,8 @@
     const es = new EventSource('/events');
     es.onmessage = (e) => render(JSON.parse(e.data));
     es.addEventListener('notice', (e) => notice(JSON.parse(e.data).text));
+    // アプリが更新されてページの版が古くなっていたら読み込み直す（OBS で開きっぱなしでも新しい表示になるように）
+    es.addEventListener('build', (e) => { if (BUILD.indexOf('__') !== 0 && e.data !== BUILD) location.reload(); });
     es.onerror = () => { es.close(); setTimeout(connect, 3000); };
   }
   connect();

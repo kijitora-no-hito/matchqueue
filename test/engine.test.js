@@ -672,6 +672,61 @@ test('ルーレット：今のゲーム以外から選び、演出用の情報�
   assert.equal(e.publicState().game, 'A');
 });
 
+test('先取制：1 本ごとに数えると 10先の途中でもゲームが替わる / 1 対戦ごとも選べる', () => {
+  const e = new Engine();
+  e.updateSettings({ firstTo: 10, mode: 'rotation', games: { list: ['OMG', 'オラタン', 'スト6'], every: 3, order: 'mixed' } });
+  assert.equal(e.settings.games.count, 'game'); // 既定は 1 本ごと
+  e.pickGame('OMG');
+  joinAll(e, ['a', 'b']);
+  e.result(1); e.result(2);
+  assert.equal(e.data.game, 'OMG');
+  const r = e.result(1);
+  assert.ok(r.continued);
+  assert.equal(r.switched, 'オラタン');
+  assert.equal(e.data.current.games.length, 3); // 同じ 10先 のまま
+  for (let i = 0; i < 3; i++) e.result(1);
+  assert.equal(e.data.game, 'スト6');
+  e.random = () => 0;
+  for (let i = 0; i < 3; i++) e.result(2);
+  assert.ok(e.data.roulette, '一巡したら 10先の途中でもルーレット');
+  e.undo();
+  assert.equal(e.data.game, 'スト6'); // 取り消すとゲームも戻る
+  e.result(2);
+  // 決着まで進めると、履歴に 1 本ずつのゲームが残る
+  while (e.data.history.length === 0) e.result(1);
+  assert.deepEqual(e.data.history[0].gameNames.slice(0, 4), ['OMG', 'OMG', 'OMG', 'オラタン']);
+
+  const m = new Engine();
+  m.updateSettings({ firstTo: 3, mode: 'rotation', games: { list: ['A', 'B'], every: 1, order: 'order', count: 'match' } });
+  m.pickGame('A');
+  joinAll(m, ['a', 'b']);
+  m.result(1); m.result(1);
+  assert.equal(m.data.game, 'A'); // 1 対戦ごとなので途中では替わらない
+  m.result(1);
+  assert.equal(m.data.game, 'B');
+});
+
+test('一巡は順番どおり、その後ルーレット（3試合ずつ）', () => {
+  const e = new Engine();
+  e.updateSettings({ games: { list: ['OMG', 'オラトリオタングラム', 'ストリートファイター6'], every: 3, order: 'mixed' } });
+  assert.equal(e.settings.games.order, 'mixed');
+  e.pickGame('OMG');
+  joinAll(e, ['a', 'b']);
+  e.updateSettings({ mode: 'rotation' });
+  const seen = [];
+  const play3 = () => { let r; for (let i = 0; i < 3; i++) { seen.push(e.data.game); r = e.result(1); } return r; };
+  assert.equal(play3().switched, 'オラトリオタングラム');
+  assert.equal(e.data.roulette, null); // 一巡目はルーレットなし
+  assert.equal(play3().switched, 'ストリートファイター6');
+  e.random = () => 0;
+  play3();
+  assert.ok(e.data.roulette, '一巡したらルーレット');
+  assert.equal(e.data.game, 'OMG'); // 今のゲーム（スト6）以外から
+  play3();
+  assert.equal(e.data.roulette.pick, 'オラトリオタングラム'); // その後も 3 試合ごとにルーレット
+  assert.deepEqual(seen.slice(0, 9), ['OMG', 'OMG', 'OMG', 'オラトリオタングラム', 'オラトリオタングラム', 'オラトリオタングラム', 'ストリートファイター6', 'ストリートファイター6', 'ストリートファイター6']);
+});
+
 test('ゲーム候補が 1 つ以下・手動の時は自動で替わらない', () => {
   const e = new Engine();
   e.updateSettings({ games: { list: ['A'], every: 1 } });
@@ -763,7 +818,7 @@ test('オーバーレイの部分ごとの大きさは 0.3〜3 倍に収め、�
 });
 
 // ---------- 起動時のセットアップ ----------
-test('セットアップ：指定したプレイヤー 2 人で 10先。終わっても同じ 2 人で次の対戦、チャット参加は受け付けない', () => {
+test('セットアップ：指定したプレイヤー 2 人で 10先。決着したら一旦終わり（自動で次を組まない）、チャット参加は受け付けない', () => {
   const e = new Engine();
   joinAll(e, ['x', 'y', 'z']); // 前の配信の参加者
   const r = e.setupStream({ genre: 'versus', entry: 'fixed', game: 'スト6', firstTo: 10, players: [{ name: 'きじとら', host: true }, { name: 'すみ', id: 'sumi' }] });
@@ -777,7 +832,10 @@ test('セットアップ：指定したプレイヤー 2 人で 10先。終わ�
   assert.equal(e.data.current.teams[0][0], HOST);
   for (let i = 0; i < 10; i++) e.result(2);
   assert.equal(e.data.history[0].winSide, 1);
-  assert.deepEqual(cur(e), ['きじとら', 'すみ']); // 同じ 2 人で再戦
+  assert.equal(e.data.current, null); // 決着したら一旦終わり
+  assert.ok(e.data.lastWin && e.data.lastWin.name === 'すみ');
+  assert.equal(e.startNext(), true); // もう一度やる時は手で組む → 同じ 2 人
+  assert.deepEqual(cur(e), ['きじとら', 'すみ']);
   assert.equal(e.data.current.no, 2);
   chat(e, 'v', '!参加 VID');
   assert.ok(!e.data.queue.includes('yt:v') && !e.P('yt:v'));

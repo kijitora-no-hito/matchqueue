@@ -5,3 +5,5 @@ dist/
 docs/images/guide/result.json
 /.video/
 /video/
+/video.local.json
+/sample/

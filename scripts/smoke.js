@@ -150,6 +150,16 @@ module.exports = async function smoke({ app, win, actions, engine }) {
     await sleep(1500); await ovShot('11h3-obs-winner');
     const wt = await ov.webContents.executeJavaScript("[document.querySelector('#wintelop').hidden, document.querySelector('#wl').textContent, document.querySelector('#match').textContent]");
     if (wt[0] || !/勝者/.test(wt[1])) errors.push('配信画面に勝者テロップが出ていない: ' + JSON.stringify(wt));
+    // 「現在の対戦」の部分ごとの大きさが、配信画面（編集モードでない）にも反映されること
+    await actions.updateSettings({ overlay: { parts: { round: 1.9, card: 0.65 } } });
+    await sleep(800);
+    const zooms = await ov.webContents.executeJavaScript("[getComputedStyle(document.querySelector('#round')).zoom, getComputedStyle(document.querySelector('#match')).zoom]");
+    if (Number(zooms[0]) !== 1.9 || Number(zooms[1]) !== 0.65) errors.push('部分ごとの大きさが配信画面に反映されない: ' + JSON.stringify(zooms));
+    await ovShot('11h4-obs-parts');
+    await actions.updateSettings({ overlay: { parts: { round: 1, card: 1 } } });
+    // オーバーレイの版：古い版のページは読み込み直される
+    const build = await ov.webContents.executeJavaScript('BUILD');
+    if (!/^[0-9a-f]{12}$/.test(build)) errors.push('オーバーレイの版が埋め込まれていない: ' + build);
     ov.destroy();
     if (engine.data.history[0].winSide !== 1) errors.push('特別ルールの 1 本で逆転していない');
     await view('dash'); await sleep(1200); await shot('11i-dash-bonus-result');

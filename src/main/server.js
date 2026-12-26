@@ -9,6 +9,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const OVERLAY_DIR = path.join(__dirname, '..', 'overlay');
+// オーバーレイの版（内容のハッシュ）。OBS のブラウザソースは開きっぱなしなので、アプリを更新した後に
+// 古いページが残らないよう、接続時に版を送り、違っていたらページ側で読み込み直す
+function overlayBuild() {
+  try { return require('node:crypto').createHash('sha1').update(fs.readFileSync(path.join(OVERLAY_DIR, 'overlay.html'))).digest('hex').slice(0, 12); } catch { return 'dev'; }
+}
+const BUILD = overlayBuild();
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 
 class LocalServer {
@@ -99,6 +105,7 @@ class LocalServer {
 
     if (p === '/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(`event: build\ndata: ${BUILD}\n\n`);
       res.write(`data: ${JSON.stringify(this.getPublicState())}\n\n`);
       this.clients.add(res);
       req.on('close', () => this.clients.delete(res));
@@ -124,7 +131,7 @@ class LocalServer {
       fs.readFile(path.join(OVERLAY_DIR, file), (err, buf) => {
         if (err) { res.writeHead(404); res.end('not found'); return; }
         res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'Cache-Control': 'no-cache' });
-        res.end(buf);
+        res.end(file === 'overlay.html' ? buf.toString('utf8').split('__MQ_BUILD__').join(BUILD) : buf);
       });
       return;
     }
