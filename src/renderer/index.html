@@ -68,7 +68,7 @@
           <span class="qgroup" id="qVersus">
             <label>人数<select data-set="teamSize" data-type="num"><option value="1">1対1</option><option value="2">2対2</option><option value="3">3対3</option><option value="4">4対4</option><optgroup label="ボーダーブレイクモード"><option value="10">10対10</option><option value="12">12対12</option></optgroup></select></label>
             <label>進め方<select data-set="mode"><option value="winner">勝ち抜き</option><option value="rotation">ローテーション</option></select></label>
-            <label title="何本先に取ったら勝ちか（10先 = 10本先取）">先取<select data-set="firstTo" data-type="num"><option value="1">1本勝負</option><option value="2">2先</option><option value="3">3先</option><option value="5">5先</option><option value="7">7先</option><option value="10">10先</option><option value="15">15先</option><option value="20">20先</option></select></label>
+            <label title="何本先に取ったら勝ちか（10先 = 10本先取）">先取<select data-set="firstTo" data-type="num"><option value="1">1本勝負</option><option value="2">2先</option><option value="3">3先</option><option value="5">5先</option><option value="7">7先</option><option value="10">10先</option><option value="11">11先</option><option value="15">15先</option><option value="20">20先</option></select></label>
             <label class="chk" title="点差の付いたマッチポイントで「次の試合を取った方に3000万ポイント！！」を出す（先取制の時だけ）" id="qBonus"><input type="checkbox" data-set="bonus.enabled"> 特別ルール</label>
             <label>配信者<select data-set="hostPlay"><option value="off">参加しない</option><option value="queue">列に並ぶ</option><option value="always">毎試合出る</option><option value="champion">勝ち抜きの王者役</option></select></label>
             <button class="btn sm" data-act="hostJoin" id="hostJoinBtn" hidden>配信者を列に入れる</button>
@@ -175,7 +175,7 @@
         <div class="grid2">
           <div class="card">
             <h4>ルール</h4>
-            <div class="field"><label>先取数</label><select data-set="firstTo" data-type="num"><option value="1">1本勝負</option><option value="2">2先</option><option value="3">3先</option><option value="5">5先</option><option value="7">7先</option><option value="10">10先</option><option value="15">15先</option><option value="20">20先</option></select><span class="small mute">10先 = 10本先取</span></div>
+            <div class="field"><label>先取数</label><select data-set="firstTo" data-type="num"><option value="1">1本勝負</option><option value="2">2先</option><option value="3">3先</option><option value="5">5先</option><option value="7">7先</option><option value="10">10先</option><option value="11">11先</option><option value="15">15先</option><option value="20">20先</option></select><span class="small mute">10先 = 10本先取</span></div>
             <div class="field"><label>連勝上限（勝ち抜き）</label><select data-set="maxStreak" data-type="num"><option value="1">1（毎回交代）</option><option value="2">2</option><option value="3">3</option><option value="5">5</option><option value="99">なし</option></select></div>
             <div class="field"><label>対戦後</label><select data-set="rejoin" data-type="bool"><option value="true">待機列の最後尾に戻る</option><option value="false">1回で終了</option></select></div>
           </div>
@@ -452,7 +452,7 @@
         <label class="small chk"><input type="checkbox" id="wzP2host"> 自分（配信者）</label></div>
     </div>
     <div class="field"><label>使用ゲーム</label><input id="wzFGame" list="gameList" maxlength="60" class="grow" placeholder="例：スト6"></div>
-    <div class="field"><label>試合本数</label><select id="wzFirstTo"><option value="1">1本勝負</option><option value="3">3先</option><option value="5">5先</option><option value="7">7先</option><option value="10">10先</option><option value="15">15先</option><option value="20">20先</option></select><span class="small mute">10先 = 先に 10 本取った方の勝ち</span></div>
+    <div class="field"><label>試合本数</label><select id="wzFirstTo"><option value="1">1本勝負</option><option value="3">3先</option><option value="5">5先</option><option value="7">7先</option><option value="10">10先</option><option value="11">11先</option><option value="15">15先</option><option value="20">20先</option></select><span class="small mute">10先 = 先に 10 本取った方の勝ち</span></div>
     <div class="field"><label>配信タイトル<br><span class="small mute">任意</span></label><input id="wzFTitle" maxlength="100" class="grow"></div>
     <div class="dlgbtns"><button type="button" class="btn" data-wzback>戻る</button><button type="submit" class="btn primary">次へ</button></div>
   </form>
@@ -462,7 +462,7 @@
     <div class="field"><label>使用ゲーム</label><input id="wzOGame" list="gameList" maxlength="60" class="grow" placeholder="例：スマブラ"></div>
     <div class="field"><label>人数</label><select id="wzTeam"><option value="1">1対1</option><option value="2">2対2</option><option value="3">3対3</option><option value="4">4対4</option><option value="10">10対10（ボーダーブレイクモード）</option><option value="12">12対12（ボーダーブレイクモード）</option></select></div>
     <div class="field"><label>進め方</label><select id="wzMode"><option value="winner">勝ち抜き（勝った人が残る）</option><option value="rotation">ローテーション（全員に均等に出番）</option></select></div>
-    <div class="field"><label>試合本数</label><select id="wzOFirstTo"><option value="1">1本勝負</option><option value="3">3先</option><option value="5">5先</option><option value="7">7先</option><option value="10">10先</option><option value="15">15先</option><option value="20">20先</option></select></div>
+    <div class="field"><label>試合本数</label><select id="wzOFirstTo"><option value="1">1本勝負</option><option value="3">3先</option><option value="5">5先</option><option value="7">7先</option><option value="10">10先</option><option value="11">11先</option><option value="15">15先</option><option value="20">20先</option></select></div>
     <div class="field"><label>配信者の名前</label><input id="wzOHost" maxlength="30" class="grow"></div>
     <div class="field"><label>配信タイトル<br><span class="small mute">任意</span></label><input id="wzOTitle" maxlength="100" class="grow"></div>
     <div class="dlgbtns"><button type="button" class="btn" data-wzback>戻る</button><button type="submit" class="btn primary">次へ</button></div>
